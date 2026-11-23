@@ -135,6 +135,7 @@ export const UI_STRINGS: I18nParts = {
         'ui.stack.nai': 'NAI Studio',
         'ui.stack.localizer': 'Lorebook Localizer',
         'ui.stack.preset': 'Preset',
+        'ui.stack.nanovia': 'Nanovia',
 
         'ui.cost.today': 'Total',
         'ui.cost.background': 'Maestro background',
@@ -527,6 +528,7 @@ export const UI_STRINGS: I18nParts = {
         'ui.stack.nai': 'NAI Studio',
         'ui.stack.localizer': 'Lorebook Localizer',
         'ui.stack.preset': 'Пресет',
+        'ui.stack.nanovia': 'Nanovia',
 
         'ui.cost.today': 'Всего',
         'ui.cost.background': 'Фон Maestro',

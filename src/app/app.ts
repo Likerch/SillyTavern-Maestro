@@ -24,6 +24,7 @@ import { createUi } from '../ui';
 import { Modules } from './module-manager';
 import { installDataActions } from './data-actions';
 import { installDramatisBridge } from './dramatis-bridge';
+import { installNanoviaBridge } from './nanovia-bridge';
 import { installMaestroApi } from './public-api';
 import { MODULES } from './registry';
 
@@ -147,6 +148,8 @@ export async function startMaestro(): Promise<Runtime> {
     // Release 1.17: Dramatis's quiet modes no module covers, then MAESTRO_API for neighbours (after the modules, so a
     // neighbour that reacts to `maestro-api-ready` finds the world model, the dossier and the canon running).
     const dramatisBridge = installDramatisBridge(app);
+    // Release 1.35: the Pult card «Nanovia», only while Nanovia is there (nothing without it).
+    const nanoviaBridge = installNanoviaBridge(app);
     const publicApi = installMaestroApi({ app, labels });
     // Windows left open on this device come back once their modules registered their sections (plan-2 §10).
     ui.restoreWindows();
@@ -170,6 +173,7 @@ export async function startMaestro(): Promise<Runtime> {
             // Neighbours lose MAESTRO_API first: nothing they register outlives the modules it reaches.
             publicApi.remove();
             dramatisBridge.dispose();
+            nanoviaBridge.dispose();
             adapters.dramatis.dispose();
             adapters.nanovia.dispose();
             for (const off of offDataActions) off();
