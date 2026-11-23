@@ -113,6 +113,7 @@ export async function startDock(options: { presence?: Partial<NeighbourPresence>
         bunnymo: false,
         preset: false,
         dramatis: false,
+        nanovia: false,
         ...options.presence,
     };
     const kernel: Record<string, unknown> = {

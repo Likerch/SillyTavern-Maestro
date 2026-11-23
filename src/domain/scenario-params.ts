@@ -73,6 +73,16 @@ export function snapshotPrompt(chat: readonly unknown[]): PromptMessage[] {
     });
 }
 
+/** The request goes to a Custom connection whose URL the resolver knows as a Nanovia connection. */
+function mapsOff(data: Record<string, unknown>, resolve: ((customUrl: string) => boolean) | undefined): boolean {
+    if (!resolve || data.chat_completion_source !== 'custom' || typeof data.custom_url !== 'string') return false;
+    try {
+        return resolve(data.custom_url) === true;
+    } catch {
+        return false;
+    }
+}
+
 function finiteNumber(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value);
 }
@@ -80,9 +90,15 @@ function finiteNumber(value: unknown): value is number {
 /**
  * Applies a scenario's parameters to ST's request body in place and returns the keys it changed.
  * `stream` and the source are never touched: ST parses the reply with a local `stream` computed earlier
- * (OAI:2785, 3160; P-128).
+ * (OAI:2785, 3160; P-128). `mapsReasoningOff` says whether a Custom connection's `custom_url` leads to a provider layer
+ * that maps the effort 'none' to what the model supports (a Nanovia connection): «no reasoning» then goes as
+ * `reasoning_effort: 'none'` like through OpenRouter.
  */
-export function applyScenarioParams(data: Record<string, unknown>, params: ScenarioParams | undefined): string[] {
+export function applyScenarioParams(
+    data: Record<string, unknown>,
+    params: ScenarioParams | undefined,
+    mapsReasoningOff?: (customUrl: string) => boolean,
+): string[] {
     if (!params) return [];
     const changed: string[] = [];
     const set = (key: string, value: unknown): void => {
@@ -105,7 +121,9 @@ export function applyScenarioParams(data: Record<string, unknown>, params: Scena
     }
     if (typeof params.include_reasoning === 'boolean') set('include_reasoning', params.include_reasoning);
     if (params.reasoning === 'off') {
-        if (data.chat_completion_source === 'openrouter') set('reasoning_effort', 'none');
+        if (data.chat_completion_source === 'openrouter' || mapsOff(data, mapsReasoningOff)) {
+            set('reasoning_effort', 'none');
+        }
         set('include_reasoning', false);
     }
     return changed;

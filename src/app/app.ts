@@ -57,7 +57,15 @@ export async function startMaestro(): Promise<Runtime> {
     const chat = createChatStore(host, files, log.scope('chat'));
     const leader = createLeader(host, files, bus, log.scope('leader'));
     const cost = createCostMeter({ host, settings, files, bus, log: log.scope('cost') });
-    const llm = createLlmClient({ host, settings, cost, log: log.scope('llm') });
+    // A background profile that is a Nanovia connection gets reasoning 'none' like OpenRouter (the adapter exists by the
+    // time the first request is made; it answers false without Nanovia).
+    const llm = createLlmClient({
+        host,
+        settings,
+        cost,
+        log: log.scope('llm'),
+        mapsReasoningOff: (profileId) => adapters.nanovia.describesProfile(profileId),
+    });
     const journal = createJournal({ host, chat, log: log.scope('journal') });
     const autonomy = createAutonomy({ settings, journal, files, log: log.scope('autonomy') });
     const inbox = createInbox({ chat, journal, autonomy, bus, log: log.scope('inbox') });
@@ -163,6 +171,7 @@ export async function startMaestro(): Promise<Runtime> {
             publicApi.remove();
             dramatisBridge.dispose();
             adapters.dramatis.dispose();
+            adapters.nanovia.dispose();
             for (const off of offDataActions) off();
             await modules.stopAll();
             ui.dispose();

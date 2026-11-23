@@ -47,6 +47,8 @@ export interface EngineDeps {
     log: Logger;
     /** Called when a scenario failed and the generation went out with ST's own prompt. */
     onFailure?(scenarioId: string, error: unknown): void;
+    /** A Custom connection's `custom_url` that a provider layer maps reasoning 'none' for (Nanovia; see applyScenarioParams). */
+    mapsReasoningOff?(customUrl: string): boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -225,7 +227,7 @@ export class ScenarioEngine implements ScenariosApi {
         if (armed.kept && typeof generateData.type === 'string' && generateData.type !== armed.info.type) return;
         if (!generateData.messages.some((message) => isRecord(message) && this.ours.has(message))) return;
         armed.phase = 'sent';
-        const changed = applyScenarioParams(generateData, armed.plan?.params);
+        const changed = applyScenarioParams(generateData, armed.plan?.params, this.deps.mapsReasoningOff);
         if (changed.length) this.deps.log.debug(`scenario ${armed.scenario.id}: request ${changed.join(', ')} set`);
     }
 

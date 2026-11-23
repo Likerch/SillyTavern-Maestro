@@ -2,6 +2,7 @@
 // (api.ts); the engine does the event plumbing described in engine.ts. Stage 5 (п. 7, п. 9): per-scenario
 // parameters (builtins.ts registry, settings `scenarioParams`) and the built-in «impersonate» and «continue»
 // scenarios, off until the user switches them on.
+import { adaptersOf } from '../../adapters';
 import type { ScenarioParamValues } from '../../domain/scenario-builtins';
 import type { MaestroModule } from '../../shared/contracts';
 import type { SheetsApi } from '../sheets/api';
@@ -32,6 +33,8 @@ export const scenariosModule: MaestroModule<ScenariosSettings> = {
             host: app.host,
             log,
             onFailure: (id) => app.ui.notice(app.i18n.t('scn.failed', { id }), { level: 'warn' }),
+            // A scenario that asks for «no reasoning» reaches a Nanovia connection as effort 'none', like OpenRouter.
+            mapsReasoningOff: (url) => Boolean(adaptersOf(app).nanovia?.describeUrl(url)),
         });
         const on = (key: string, handler: (...args: unknown[]) => unknown, last = false): void => {
             const name = app.host.events.name(key);

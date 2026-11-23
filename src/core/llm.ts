@@ -46,6 +46,11 @@ export interface LlmClientDeps {
     settings: SettingsService;
     cost: CostMeter & OwnRequestHooks;
     log: Logger;
+    /**
+     * A profile whose provider layer maps the effort 'none' to what the model supports (a Nanovia connection:
+     * adapters/nanovia): it gets the same «no reasoning» override as an OpenRouter profile. Without it only OpenRouter does.
+     */
+    mapsReasoningOff?: (profileId: string) => boolean;
     /** Pauses before transport retries (default 1 s, 3 s): its length is the retry count. */
     backoffMs?: readonly number[];
     /** Clock for the breaker (tests). */
@@ -136,6 +141,17 @@ export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
         return typeof api === 'string' ? api : undefined;
     }
 
+    /** The profile's provider layer maps reasoning 'none' to what the model supports; a failing resolver says no. */
+    function mapsOff(profileId: string): boolean {
+        if (!deps.mapsReasoningOff) return false;
+        try {
+            return deps.mapsReasoningOff(profileId) === true;
+        } catch (error) {
+            log.debug('mapsReasoningOff failed', error);
+            return false;
+        }
+    }
+
     function candidates(task: string, explicit?: string, keys?: readonly string[]): string[] {
         const profiles = settings.core().profiles ?? {};
         let primary = nonEmpty(explicit) ?? nonEmpty(profiles[task]);
@@ -204,7 +220,7 @@ export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
                     includePreset: false,
                     includeInstruct: true,
                 },
-                buildOverride(request, useSchema, profileApi(profileId)),
+                buildOverride(request, useSchema, profileApi(profileId), mapsOff(profileId)),
             );
             recordCost(request.task, raw, spent);
             return { kind: 'ok', raw };
@@ -402,16 +418,19 @@ function toWire(message: LlmMessage): WireMessage {
 /**
  * Background tasks do not reason: the profile's preset is not applied (includePreset: false), so a reasoning model
  * (DeepSeek V4 on OpenRouter) thinks by default and a short task spends its whole budget on thoughts and answers
- * nothing. OpenRouter takes the effort as given ('none'); other APIs keep their own default.
+ * nothing. OpenRouter takes the effort as given ('none'); other APIs keep their own default. A profile whose provider
+ * layer maps 'none' to what the model supports (`mapsOff`: a Nanovia connection does, down to the lowest effort when the
+ * model always reasons) is treated like OpenRouter.
  */
 export function reasoningOverride(
     task: string,
     api: string | undefined,
     reasoning?: LlmRequest['reasoning'],
+    mapsOff = false,
 ): string | undefined {
     if (reasoning && reasoning !== 'off') return reasoning;
     if (!reasoning && REASONING_TASKS.has(task)) return undefined;
-    return api === 'openrouter' ? 'none' : undefined;
+    return api === 'openrouter' || mapsOff ? 'none' : undefined;
 }
 
 /** Structured answers get room even when a provider still reasons a little (a director verdict asked for 80). */
@@ -421,11 +440,16 @@ export function maxTokensFor(request: LlmRequest): number {
     return request.schema ? Math.max(request.maxTokens, SCHEMA_MIN_TOKENS) : request.maxTokens;
 }
 
-function buildOverride(request: LlmRequest, useSchema: boolean, api?: string): Record<string, unknown> {
+function buildOverride(
+    request: LlmRequest,
+    useSchema: boolean,
+    api?: string,
+    mapsOff = false,
+): Record<string, unknown> {
     const tools = request.tools && request.tools.length > 0 ? request.tools : undefined;
     return dropUndefined({
         temperature: request.temperature,
-        reasoning_effort: reasoningOverride(request.task, api, request.reasoning),
+        reasoning_effort: reasoningOverride(request.task, api, request.reasoning, mapsOff),
         json_schema:
             useSchema && request.schema
                 ? { name: request.schema.name, strict: true, value: request.schema.schema }

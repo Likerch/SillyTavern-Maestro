@@ -950,7 +950,7 @@ export interface MessageStripProvider {
 /* ------------------------------------------------------------------ adapters */
 
 export interface NeighbourAdapter {
-    readonly id: 'des' | 'desru' | 'ck' | 'bunnymo' | 'qvink' | 'nai' | 'localizer' | 'preset' | 'dramatis';
+    readonly id: 'des' | 'desru' | 'ck' | 'bunnymo' | 'qvink' | 'nai' | 'localizer' | 'preset' | 'dramatis' | 'nanovia';
     /** Installed and enabled in this ST. */
     present(): boolean;
     version(): string | undefined;

@@ -1,4 +1,4 @@
-// The neighbour adapters (plan §4.3; Dramatis since 1.17). Each one detects its neighbour, reports capabilities into
+// The neighbour adapters (plan §4.3; Dramatis since 1.17, Nanovia since 1.35). Each one detects its neighbour, reports capabilities into
 // `host.caps` and offers read-only helpers; writes follow in later stages, by the owner's rules (plan §10).
 import type { Host, Logger, NeighbourAdapter } from '../shared/contracts';
 import { ExtensionLocator } from './base';
@@ -10,6 +10,7 @@ import { DesRuAdapter } from './desru';
 import { DramatisAdapter } from './dramatis';
 import { LocalizerAdapter } from './localizer';
 import { NaiAdapter } from './nai';
+import { NanoviaAdapter } from './nanovia';
 import { PresetAdapter } from './preset';
 import { QvinkAdapter } from './qvink';
 
@@ -99,6 +100,27 @@ export type {
     NaiStudioEvent,
     NaiStudioEvents,
 } from './nai';
+export {
+    NANOVIA_API_GLOBAL,
+    NANOVIA_API_READY_EVENT,
+    NANOVIA_API_VERSION,
+    NanoviaAdapter,
+    readNanoviaAccount,
+    readNanoviaAdvice,
+    readNanoviaApi,
+    readNanoviaProfile,
+    readNanoviaUsage,
+} from './nanovia';
+export type {
+    NanoviaAccountBrief,
+    NanoviaApi,
+    NanoviaBackgroundAdvice,
+    NanoviaConnectionSummary,
+    NanoviaFeature,
+    NanoviaProfileDescription,
+    NanoviaUsageRecord,
+    NanoviaUsageTotals,
+} from './nanovia';
 export { PresetAdapter } from './preset';
 export type { PresetPromptInfo } from './preset';
 export { QVINK_TEXT_KEYS, QvinkAdapter } from './qvink';
@@ -115,6 +137,7 @@ export interface Adapters {
     localizer: LocalizerAdapter;
     preset: PresetAdapter;
     dramatis: DramatisAdapter;
+    nanovia: NanoviaAdapter;
 }
 
 // Compile-time check that every NeighbourAdapter id has exactly its adapter.
@@ -153,5 +176,6 @@ export function createAdapters(host: Host, log: Logger, options: AdapterOptions 
         localizer: new LocalizerAdapter(deps('localizer')),
         preset: new PresetAdapter(deps('preset')),
         dramatis: new DramatisAdapter(deps('dramatis')),
+        nanovia: new NanoviaAdapter(deps('nanovia')),
     };
 }
