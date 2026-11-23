@@ -40,13 +40,13 @@ function taskLabels(t: Translate, tasks: readonly string[]): string {
     const keys = new Map<string, string>(
         [...BUILTIN_PROFILE_TASKS, ...profileTasks()].map((task) => [task.id, task.labelKey]),
     );
-    return tasks
-        .map((task) => {
-            const key = keys.get(task);
-            const text = key ? t(key) : key;
-            return text && text !== key ? text : task;
-        })
-        .join(', ');
+    const label = (task: string): string => {
+        const key = keys.get(task);
+        const text = key ? t(key) : task;
+        // A key nobody translated reads as itself: say the task's id then.
+        return text === key ? task : text;
+    };
+    return tasks.map(label).join(', ');
 }
 
 /** One sentence per finding: the issue's text, then (for issues about the model) the models Nanovia suggests. */

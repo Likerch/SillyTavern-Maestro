@@ -209,6 +209,8 @@ describe('with Nanovia', () => {
         api.adviceByProfile.set('p8', advice({ issues: [{ code: 'model.unknown', severity: 'info' }] }));
         const lines = ((await check().run()).message ?? '').split('\n');
         expect(lines.map((line) => /“(.*?)”/.exec(line)?.[1])).toEqual(['Flash routed', 'From Nanovia', 'p8']);
+        // Without the interface's words a task is named by its id.
+        expect(lines.map((line) => /\((.*?)\)/.exec(line)?.[1])).toEqual(['default', 'fallback', 'judge']);
     });
 
     it('asks Nanovia about the profiles of the settings only, not about other connections', async () => {

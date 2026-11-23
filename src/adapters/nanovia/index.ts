@@ -242,8 +242,10 @@ export class NanoviaAdapter extends NeighbourBase<'nanovia'> {
     }
 
     /**
-     * The feature is there: its member is, and Nanovia lists it (an API that lists nothing is taken at its member's word:
-     * `features` is an addition of the contract, the member is the proof).
+     * The feature is there: its member is. The contract allows detecting through `features` or through the member, and the
+     * member is the safer proof: Nanovia builds `features` from the panel features that are running, which does not name
+     * base members such as `describeProfile` (checked against SillyTavern-Nanovia src/app/api.ts); `features()` still
+     * tells what Nanovia lists. A member that is there but has nothing behind it answers null / empty, never an error.
      */
     has(feature: NanoviaFeature): boolean {
         const api = this.api();
@@ -256,9 +258,7 @@ export class NanoviaAdapter extends NeighbourBase<'nanovia'> {
             advice: isDict(api.advice) && typeof api.advice.backgroundProfile === 'function',
             panel: typeof api.openPanel === 'function',
         };
-        if (!member[feature]) return false;
-        const listed = this.features();
-        return listed.length === 0 || listed.includes(feature);
+        return member[feature];
     }
 
     private safe<T>(what: string, run: () => T, fallback: T): T {

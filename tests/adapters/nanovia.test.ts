@@ -143,7 +143,7 @@ describe('detection', () => {
 });
 
 describe('features', () => {
-    it('trusts the member and, when Nanovia lists features, the list too', () => {
+    it('trusts the member; the list of features is only read, not required', () => {
         const api = new FakeNanoviaApi();
         globals[NANOVIA_API_GLOBAL] = api;
         const nanovia = adapters.nanovia;
@@ -154,17 +154,21 @@ describe('features', () => {
         delete api.usage;
         expect(nanovia.has('usage')).toBe(false);
         expect(nanovia.usage()).toBeNull();
-        // The member without the list entry: Nanovia did not offer it.
-        api.features = ['describeProfile'];
-        expect(nanovia.has('account')).toBe(false);
-        expect(nanovia.account()).toBeNull();
+        // The members without a list entry (Nanovia lists the panel features that run, not its base members) still count.
+        api.features = ['connections'];
+        expect(nanovia.features()).toEqual(['connections']);
         expect(nanovia.has('describeProfile')).toBe(true);
-        // No list at all: the member is the proof.
-        api.features = [];
         expect(nanovia.has('advice')).toBe(true);
+        expect(nanovia.has('account')).toBe(true);
+        // No list at all, or a list that is not one.
+        api.features = [];
+        expect(nanovia.has('panel')).toBe(true);
         (api as unknown as Record<string, unknown>).features = 'nope';
         expect(nanovia.features()).toEqual([]);
-        expect(nanovia.has('panel')).toBe(true);
+        expect(nanovia.has('connections')).toBe(true);
+        // A member that is not what the contract says is no feature.
+        (api as unknown as Record<string, unknown>).account = { snapshot: 'x' };
+        expect(nanovia.has('account')).toBe(false);
     });
 });
 
