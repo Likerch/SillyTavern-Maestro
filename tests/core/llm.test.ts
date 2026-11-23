@@ -6,6 +6,7 @@ import {
     looksLikeRefusal,
     matchesSchema,
     parseJsonText,
+    reasoningOverride,
 } from '../../src/core/llm';
 import { Settings } from '../../src/core/settings';
 import type { CostEntry, CostMeter, LlmRequest } from '../../src/shared/contracts';
@@ -40,7 +41,13 @@ function fakeCost(capped = false) {
     return { cost, entries, own };
 }
 
-function setup(options: { capped?: boolean; profiles?: Record<string, string> } = {}) {
+function setup(
+    options: {
+        capped?: boolean;
+        profiles?: Record<string, string>;
+        mapsReasoningOff?: (profileId: string) => boolean;
+    } = {},
+) {
     const log = memoryLogger();
     const settings = new Settings(
         () => mock.extensionSettings,
@@ -57,6 +64,7 @@ function setup(options: { capped?: boolean; profiles?: Record<string, string> } 
         log,
         backoffMs: [0, 0],
         now: () => clock,
+        ...(options.mapsReasoningOff ? { mapsReasoningOff: options.mapsReasoningOff } : {}),
     });
     return {
         client,
@@ -168,6 +176,51 @@ describe('llm client: request shape', () => {
         await client.request(ask({ task: 'revision' }));
         expect(calls[2]!.profileId).toBe('p-default');
         expect(calls[2]!.override).not.toHaveProperty('reasoning_effort');
+    });
+
+    it('turns reasoning off for a profile the provider layer maps «none» for (Nanovia), and only for that one', async () => {
+        (mock.extensionSettings as Record<string, unknown>).connectionManager = {
+            profiles: [
+                { id: 'p-judge', api: 'custom' },
+                { id: 'p-default', api: 'custom' },
+            ],
+        };
+        const asked: string[] = [];
+        const { client } = setup({
+            profiles: { judge: 'p-judge', assistant: 'p-judge', default: 'p-default' },
+            mapsReasoningOff: (id) => {
+                asked.push(id);
+                return id === 'p-judge';
+            },
+        });
+        replies.push(completion('{"score": 1}'), completion('Hi.'), completion('Ok.'), completion('Yes.'));
+        await client.request(ask({ schema: SCHEMA, maxTokens: 80 }));
+        expect(calls[0]!.override).toMatchObject({ reasoning_effort: 'none' });
+        // The assistant keeps the model's reasoning, another custom profile keeps its own default.
+        await client.request(ask({ task: 'assistant', maxTokens: 80 }));
+        expect(calls[1]!.override).not.toHaveProperty('reasoning_effort');
+        await client.request(ask({ task: 'revision' }));
+        expect(calls[2]!.profileId).toBe('p-default');
+        expect(calls[2]!.override).not.toHaveProperty('reasoning_effort');
+        // An explicit effort is sent as given.
+        await client.request(ask({ reasoning: 'high' }));
+        expect(calls[3]!.override).toMatchObject({ reasoning_effort: 'high' });
+        expect(asked).toContain('p-judge');
+    });
+
+    it('a failing resolver changes nothing', async () => {
+        (mock.extensionSettings as Record<string, unknown>).connectionManager = {
+            profiles: [{ id: 'p-judge', api: 'custom' }],
+        };
+        const { client } = setup({
+            mapsReasoningOff: () => {
+                throw new Error('boom');
+            },
+        });
+        replies.push(completion('Fine.'));
+        const result = await client.request(ask());
+        expect(result).toMatchObject({ ok: true });
+        expect(calls[0]!.override).not.toHaveProperty('reasoning_effort');
     });
 
     it('marks its own requests with the signal it hands to sendRequest', async () => {
@@ -548,5 +601,17 @@ describe('llm client: interceptors (release 1.28/1.29)', () => {
         replies.push({ choices: [{ message: { content: 'Half a sent' }, finish_reason: 'length' }] });
         const result = await client.request(ask());
         expect(result).toMatchObject({ ok: true, truncated: true });
+    });
+});
+
+describe('reasoningOverride', () => {
+    it('is none for OpenRouter and for a profile whose layer maps none, nothing for other APIs', () => {
+        expect(reasoningOverride('judge', 'openrouter')).toBe('none');
+        expect(reasoningOverride('judge', 'custom')).toBeUndefined();
+        expect(reasoningOverride('judge', 'custom', undefined, true)).toBe('none');
+        expect(reasoningOverride('judge', undefined, 'off', true)).toBe('none');
+        expect(reasoningOverride('judge', 'custom', 'low', true)).toBe('low');
+        expect(reasoningOverride('assistant', 'custom', undefined, true)).toBeUndefined();
+        expect(reasoningOverride('assistant', 'openrouter', 'off', true)).toBe('none');
     });
 });

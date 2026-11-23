@@ -123,4 +123,35 @@ describe('applyScenarioParams', () => {
         expect(applyScenarioParams(direct, { reasoning: 'off' })).toEqual(['include_reasoning']);
         expect(direct).toMatchObject({ reasoning_effort: 'auto', include_reasoning: false, stream: true });
     });
+
+    it('turns reasoning off with effort "none" for a Custom URL the resolver knows (a Nanovia connection)', () => {
+        const proxy = 'http://127.0.0.1:8787/c/abc123/v1';
+        const known = (url: string) => url === proxy;
+        const nanovia = { ...body(), chat_completion_source: 'custom', custom_url: proxy, include_reasoning: true };
+        expect(applyScenarioParams(nanovia, { reasoning: 'off' }, known)).toEqual([
+            'reasoning_effort',
+            'include_reasoning',
+        ]);
+        expect(nanovia).toMatchObject({ reasoning_effort: 'none', include_reasoning: false, stream: true });
+
+        // Another URL, another source, a missing URL: only include_reasoning changes.
+        const cases: Record<string, unknown>[] = [
+            { chat_completion_source: 'custom', custom_url: 'https://example.test/v1' },
+            { chat_completion_source: 'deepseek', custom_url: proxy },
+            { chat_completion_source: 'custom' },
+        ];
+        for (const extra of cases) {
+            const data: Record<string, unknown> = { ...body(), ...extra, include_reasoning: true };
+            expect(applyScenarioParams(data, { reasoning: 'off' }, known)).toEqual(['include_reasoning']);
+            expect(data.reasoning_effort).toBe('auto');
+        }
+        // No resolver (no Nanovia) and a failing resolver change nothing.
+        const plain = { ...body(), chat_completion_source: 'custom', custom_url: proxy, include_reasoning: true };
+        expect(applyScenarioParams(plain, { reasoning: 'off' })).toEqual(['include_reasoning']);
+        const broken = { ...body(), chat_completion_source: 'custom', custom_url: proxy, include_reasoning: true };
+        const boom = () => {
+            throw new Error('boom');
+        };
+        expect(applyScenarioParams(broken, { reasoning: 'off' }, boom)).toEqual(['include_reasoning']);
+    });
 });

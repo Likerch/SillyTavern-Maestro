@@ -43,7 +43,7 @@ function scenario(overrides: Partial<Scenario> = {}): Scenario & { contexts: Sce
 }
 
 /** ST's event sequence of one Chat Completion generation, up to the request. */
-async function generate(generation = info({ sheetCommand: 'fullsheet' })) {
+async function generate(generation = info({ sheetCommand: 'fullsheet' }), requestExtra: Record<string, unknown> = {}) {
     await fx.bus.emit('generation:before', generation);
     const prompt = stPrompt();
     const eventData = { chat: prompt, dryRun: false };
@@ -58,6 +58,7 @@ async function generate(generation = info({ sheetCommand: 'fullsheet' })) {
         max_tokens: 300,
         temperature: 1,
         stop: ['\nКай:'],
+        ...requestExtra,
     };
     await fx.emit('CHAT_COMPLETION_SETTINGS_READY', request);
     return { prompt, eventData, generateData, request };
@@ -102,6 +103,41 @@ describe('scenario engine', () => {
         const again = { type: 'normal', messages: request.messages, max_tokens: 1 };
         await fx.emit('CHAT_COMPLETION_SETTINGS_READY', again);
         expect(again.max_tokens).toBe(1);
+    });
+
+    describe('«no reasoning» for a Custom connection that is a Nanovia connection', () => {
+        const PROXY = 'http://127.0.0.1:8787/c/abc123/v1';
+        const off = () => scenario({ build: async () => ({ messages: PLAN, params: { reasoning: 'off' } }) });
+        const nanovia = (known: string[]) => {
+            (fx.app.adapters as unknown as Record<string, unknown>).nanovia = {
+                describeUrl: (url: string) => (known.includes(url) ? { connectionId: 'abc123' } : null),
+            };
+        };
+
+        it('sends effort none through the proxy URL, like OpenRouter', async () => {
+            nanovia([PROXY]);
+            api.register(off());
+            const { request } = await generate(undefined, { chat_completion_source: 'custom', custom_url: PROXY });
+            expect(request).toMatchObject({ reasoning_effort: 'none', include_reasoning: false, stream: true });
+        });
+
+        it('leaves another Custom endpoint alone', async () => {
+            nanovia([PROXY]);
+            api.register(off());
+            const other = await generate(undefined, {
+                chat_completion_source: 'custom',
+                custom_url: 'https://example.test/v1',
+            });
+            expect(other.request).not.toHaveProperty('reasoning_effort');
+            expect(other.request).toMatchObject({ include_reasoning: false });
+        });
+
+        it('is unchanged when the Nanovia adapter is absent', async () => {
+            api.register(off());
+            const { request } = await generate(undefined, { chat_completion_source: 'custom', custom_url: PROXY });
+            expect(request).not.toHaveProperty('reasoning_effort');
+            expect(request).toMatchObject({ include_reasoning: false });
+        });
     });
 
     it('does not apply parameters to a request without our messages', async () => {

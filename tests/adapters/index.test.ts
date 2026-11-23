@@ -42,7 +42,7 @@ const ALL_CAPABILITIES = [
 ];
 
 describe('createAdapters', () => {
-    it('builds all nine adapters and registers every capability', async () => {
+    it('builds all ten adapters and registers every capability, the optional Nanovia one only when it is there', async () => {
         const stand = createStand();
         const adapters = createAdapters(stand.host, silentLog, {
             importModule: stand.importModule,
@@ -59,10 +59,13 @@ describe('createAdapters', () => {
             'localizer',
             'preset',
             'dramatis',
+            'nanovia',
         ]);
         for (const [id, adapter] of Object.entries(record)) expect(adapter.id).toBe(id);
         expect([...stand.caps.probes.keys()]).toEqual(ALL_CAPABILITIES);
         expect(Object.values(adapters).flatMap((adapter) => adapter.capabilityIds())).toEqual(ALL_CAPABILITIES);
+        // Nanovia is optional: without it there is not even a capability to report as missing.
+        expect(adapters.nanovia.capabilityIds()).toEqual([]);
 
         // Nothing installed: every adapter settles and reports nothing.
         await Promise.all(Object.values(record).map((adapter) => adapter.ready()));
