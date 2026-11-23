@@ -49,6 +49,7 @@
 - План разработки: [`docs/dev-plan.md`](docs/dev-plan.md)
 - Устройство кода: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Соседи через `MAESTRO_API`: [Dramatis](docs/integration-dramatis.md), [Officina](docs/integration-officina.md)
+- Nanovia (NanoGPT как провайдер вроде OpenRouter), необязательная связь: [Nanovia](docs/integration-nanovia.md)
 - Отчёты этапов: [`docs/reports/`](docs/reports/)
 - Руководства: [персона для персонажа](docs/guide/persona.md), [служебный режим](docs/guide/workshop.md)
 - Паритет студий со штатными окнами: [`docs/parity/lore-studio.md`](docs/parity/lore-studio.md), [`docs/parity/preset-studio.md`](docs/parity/preset-studio.md)
