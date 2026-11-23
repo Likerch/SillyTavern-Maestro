@@ -952,6 +952,8 @@
 
 .maestro-check-message {
     overflow-wrap: anywhere;
+    /* One sentence per line when a check reports several findings (the Nanovia check). */
+    white-space: pre-line;
 }
 
 .maestro-module-row {

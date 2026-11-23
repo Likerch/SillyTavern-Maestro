@@ -1,7 +1,8 @@
 // M3 «Медик» strings. Russian is the primary language; the user is addressed with masculine or neutral forms.
 import type { I18nParts } from '../../shared/contracts';
+import { NANOVIA_MEDIC_STRINGS } from './strings-nanovia';
 
-export const MEDIC_STRINGS: I18nParts = {
+const BASE_STRINGS: I18nParts = {
     en: {
         'm3.title': 'Medic',
         'm3.profileTask': 'Medic: tracker repair',
@@ -192,4 +193,9 @@ export const MEDIC_STRINGS: I18nParts = {
         'm3.repair.block.cap': 'на сегодня исчерпан лимит фоновых задач.',
         'm3.repair.block.parse': 'DES не смог прочитать ответ модели.',
     },
+};
+
+export const MEDIC_STRINGS: I18nParts = {
+    en: { ...BASE_STRINGS.en, ...NANOVIA_MEDIC_STRINGS.en },
+    ru: { ...BASE_STRINGS.ru, ...NANOVIA_MEDIC_STRINGS.ru },
 };

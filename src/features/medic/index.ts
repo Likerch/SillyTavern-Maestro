@@ -9,6 +9,7 @@ import { formatEnum } from '../../core/labels';
 import type { MaestroModule } from '../../shared/contracts';
 import { registerProfileTask } from '../../ui';
 import { medicHealthChecks } from './health';
+import { watchNanoviaCheck } from './nanovia';
 import { PREFILL_KIND, PREFILL_TARGET, PrefillFix } from './prefill';
 import { ReplyWatcher } from './reply';
 import type { MedicSettings } from './reply';
@@ -89,5 +90,7 @@ export const medicModule: MaestroModule<MedicSettings> = {
         // M12 «Качество»: tracker repair on request (true = the tracker is there now).
         app.modules.expose('medic', { repairTracker: (index: number) => repair.repairOrWait(index) });
         for (const check of medicHealthChecks({ app, t, repair, prefill })) own(app.ui.addHealthCheck(check));
+        // Release 1.35: the background profiles that are Nanovia connections (only while Nanovia is there).
+        own(watchNanoviaCheck(app, t));
     },
 };

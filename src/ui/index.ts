@@ -50,7 +50,7 @@ import { FloatingMenu } from './windows/menu';
 import type { MenuItem } from './windows/menu';
 import { MAESTRO_WINDOW, TabRegistry } from './windows/sections';
 
-export { registerProfileTask, registerSettingsAction } from './views/registries';
+export { BUILTIN_PROFILE_TASKS, profileTasks, registerProfileTask, registerSettingsAction } from './views/registries';
 export type { SettingsAction } from './views/registries';
 export type { CoreViewDeps } from './views/types';
 export { MAESTRO_WINDOW } from './windows/sections';
