@@ -13,12 +13,14 @@
 //   the heaviest blocks.
 // - hints(): the provider/model table of domain/preset-analysis-hints.ts for the current connection.
 // Nothing here writes: no preset, settings or chat changes; nothing runs on the send path (P15).
+import { adaptersOf } from '../../adapters';
 import { stableHash } from '../../domain/hash';
 import { slotOwner } from '../../domain/lore-inspector';
 import { findContradictions } from '../../domain/preset-analysis-contradictions';
 import type { ContradictionHit } from '../../domain/preset-analysis-contradictions';
 import { connectionFrom, modelProfile, modelQuirks, providerHints } from '../../domain/preset-analysis-hints';
 import type { ConnectionInfo } from '../../domain/preset-analysis-hints';
+import type { NanoviaUrlResolver } from '../../domain/nanovia';
 import { EXTERNAL_MARKERS, assemblePrompt, promptTail, resolveOrder } from '../../domain/preset-analysis-map';
 import type {
     AssembledInjection,
@@ -150,6 +152,17 @@ class PresetAnalyzer implements PresetAnalysisApi {
     private live(): Dict | null {
         const settings = this.app.host.ctx().chatCompletionSettings;
         return isDict(settings) ? settings : null;
+    }
+
+    /** The active connection; a Custom one that is a Nanovia connection says so (release 1.35). */
+    private connection(): ConnectionInfo | null {
+        return connectionFrom(this.live(), this.nanoviaResolver());
+    }
+
+    /** Resolves a `custom_url` through the Nanovia adapter; nothing without Nanovia. */
+    private nanoviaResolver(): NanoviaUrlResolver | undefined {
+        const nanovia = adaptersOf(this.app)?.nanovia;
+        return nanovia?.present() ? (url) => nanovia.describeUrl(url) : undefined;
     }
 
     private workingBody(): PresetBody {
@@ -356,7 +369,7 @@ class PresetAnalyzer implements PresetAnalysisApi {
             markerTokens,
             markersWithText,
             slots,
-            connection: connectionFrom(this.live()),
+            connection: this.connection(),
         };
     }
 
@@ -471,7 +484,7 @@ class PresetAnalyzer implements PresetAnalysisApi {
 
     hints(): ProviderHint[] {
         if (!this.app.host.isChatCompletion()) return [];
-        return providerHints(connectionFrom(this.live())).map((line) => ({
+        return providerHints(this.connection()).map((line) => ({
             model: line.model,
             key: line.key,
             text: this.t(`m34.an.hint.${line.key}`, { current: '—', ...line.params }),

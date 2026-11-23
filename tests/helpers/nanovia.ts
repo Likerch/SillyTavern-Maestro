@@ -138,14 +138,16 @@ export function installNanovia(
         locator: new ExtensionLocator(app.host, quietLog, async () => new Response('{}', { status: 404 })),
         importModule: async () => ({}),
     });
-    (app.adapters as unknown as Record<string, unknown>).nanovia = adapter;
+    const holder = app as unknown as { adapters?: Record<string, unknown> };
+    holder.adapters ??= {};
+    holder.adapters.nanovia = adapter;
     return {
         adapter,
         api,
         remove() {
             if (globals[NANOVIA_API_GLOBAL] === api) delete globals[NANOVIA_API_GLOBAL];
             adapter.dispose();
-            delete (app.adapters as unknown as Record<string, unknown>).nanovia;
+            delete holder.adapters?.nanovia;
         },
     };
 }

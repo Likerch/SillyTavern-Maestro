@@ -7,6 +7,11 @@
 // a final assistant message as a prefix. User's live notes (DeepSeek V4 via OpenRouter): an assistant prefill at the
 // end is closed by EOS (the reply ends at once); system messages in the middle of the history are merged into the
 // neighbouring turns by the provider. Temperature ranges are a starting point to verify live.
+// A Custom connection that is a Nanovia connection (NanoGPT through the Nanovia proxy; release 1.35, the resolver is
+// passed in by the caller) is none of the above: no OpenRouter quirks, no «through OpenRouter» wording; its reasoning
+// is set by the connection's own policy, and the hints say so.
+
+import type { NanoviaProfileFacts, NanoviaUrlResolver } from './nanovia';
 
 export type ModelQuirk =
     /** An assistant message at the end (prefill) is closed by EOS: the reply comes back empty. */
@@ -90,12 +95,17 @@ export interface ConnectionInfo {
     /** OpenRouter provider order (empty = OpenRouter routes freely). */
     providers: string[];
     continuePrefill: boolean;
+    /** Set when the Custom connection is a Nanovia connection (what Nanovia says of it). */
+    nanovia?: NanoviaProfileFacts;
 }
 
 type Dict = Record<string, unknown>;
 
-/** The active Chat Completion connection from `oai_settings`; null when there is none. */
-export function connectionFrom(settings: Dict | null | undefined): ConnectionInfo | null {
+/**
+ * The active Chat Completion connection from `oai_settings`; null when there is none. `nanovia` resolves a Custom
+ * connection's `custom_url` to a Nanovia connection (without it, or for any other URL, the connection is as before).
+ */
+export function connectionFrom(settings: Dict | null | undefined, nanovia?: NanoviaUrlResolver): ConnectionInfo | null {
     if (!settings || typeof settings.chat_completion_source !== 'string' || !settings.chat_completion_source) {
         return null;
     }
@@ -104,9 +114,10 @@ export function connectionFrom(settings: Dict | null | undefined): ConnectionInf
     const raw = key ? settings[key] : undefined;
     const model = typeof raw === 'string' && raw !== OPENROUTER_WEBSITE_MODEL ? raw : '';
     const temperature = Number(settings.temp_openai);
+    const facts = source === 'custom' ? nanoviaFacts(settings, nanovia) : null;
     return {
         source,
-        model,
+        model: model || facts?.modelId || '',
         reasoningEffort: typeof settings.reasoning_effort === 'string' ? settings.reasoning_effort : 'auto',
         showThoughts: settings.show_thoughts === true,
         temperature: settings.temp_openai === undefined || !Number.isFinite(temperature) ? null : temperature,
@@ -114,7 +125,17 @@ export function connectionFrom(settings: Dict | null | undefined): ConnectionInf
             ? settings.openrouter_providers.filter((item): item is string => typeof item === 'string')
             : [],
         continuePrefill: settings.continue_prefill === true,
+        ...(facts ? { nanovia: facts } : {}),
     };
+}
+
+function nanoviaFacts(settings: Dict, resolve: NanoviaUrlResolver | undefined): NanoviaProfileFacts | null {
+    if (!resolve || typeof settings.custom_url !== 'string' || !settings.custom_url.trim()) return null;
+    try {
+        return resolve(settings.custom_url);
+    } catch {
+        return null;
+    }
 }
 
 export function modelProfile(model: string): ModelProfile | null {
@@ -151,15 +172,34 @@ function reasoningHint(connection: ConnectionInfo, model: string): HintLine {
     return { model, key: 'reasoningOther' };
 }
 
+/** What a Nanovia connection's reasoning policy means for the preset (i18n `m34.an.hint.nanoviaReasoning<Policy>`). */
+function nanoviaReasoningHint(facts: NanoviaProfileFacts, model: string): HintLine {
+    const params: Record<string, string | number> = { name: facts.name, model: facts.modelId || model };
+    switch (facts.reasoningPolicy) {
+        case 'follow':
+            return { model, key: 'nanoviaReasoningFollow', params };
+        case 'fixed':
+            return { model, key: 'nanoviaReasoningFixed', params: { ...params, effort: facts.reasoningEffort ?? '—' } };
+        case 'off':
+            return { model, key: 'nanoviaReasoningOff', params };
+        case 'default':
+            return { model, key: 'nanoviaReasoningDefault', params };
+        default:
+            return { model, key: 'nanoviaReasoningOther', params };
+    }
+}
+
 /** Hints for the active connection, most important first. */
 export function providerHints(connection: ConnectionInfo | null): HintLine[] {
     if (!connection) return [];
     const lines: HintLine[] = [];
     const profile = modelProfile(connection.model);
     const model = connection.model || connection.source;
+    const nanovia = connection.nanovia;
+    if (nanovia) lines.push(nanoviaReasoningHint(nanovia, model));
     if (profile) {
         const quirks = modelQuirks(connection);
-        if (profile.reasoningOptional) lines.push(reasoningHint(connection, model));
+        if (profile.reasoningOptional && !nanovia) lines.push(reasoningHint(connection, model));
         if (quirks.has('prefillEos')) {
             lines.push({ model, key: connection.continuePrefill ? 'prefillEosContinue' : 'prefillEos' });
         } else if (connection.source === 'deepseek') lines.push({ model, key: 'prefillDirect' });
@@ -173,7 +213,13 @@ export function providerHints(connection: ConnectionInfo | null): HintLine[] {
             connection.temperature !== null && (connection.temperature < min || connection.temperature > max);
         lines.push({
             model,
-            key: outside ? 'temperatureOutside' : direct ? 'temperatureDirect' : 'temperature',
+            key: outside
+                ? 'temperatureOutside'
+                : direct
+                  ? 'temperatureDirect'
+                  : nanovia
+                    ? 'temperatureNanovia'
+                    : 'temperature',
             params,
         });
     }

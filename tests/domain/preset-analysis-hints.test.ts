@@ -7,6 +7,7 @@ import {
     providerHints,
 } from '../../src/domain/preset-analysis-hints';
 import type { ConnectionInfo } from '../../src/domain/preset-analysis-hints';
+import type { NanoviaProfileFacts } from '../../src/domain/nanovia';
 
 function connection(overrides: Partial<ConnectionInfo> = {}): ConnectionInfo {
     return {
@@ -61,6 +62,60 @@ describe('connectionFrom', () => {
         expect(connectionFrom({ chat_completion_source: '' })).toBeNull();
         expect(connectionFrom(null)).toBeNull();
         expect(connectionFrom(undefined)).toBeNull();
+    });
+});
+
+const PROXY = 'http://127.0.0.1:8787/c/abc123/v1';
+
+function facts(overrides: Partial<NanoviaProfileFacts> = {}): NanoviaProfileFacts {
+    return {
+        connectionId: 'abc123',
+        name: 'Flash routed',
+        modelId: 'deepseek/deepseek-v4-flash',
+        reasoningPolicy: 'follow',
+        reasoningEffort: null,
+        billing: 'auto',
+        canDisableReasoning: true,
+        ...overrides,
+    };
+}
+
+describe('connectionFrom and Nanovia', () => {
+    const settings = {
+        chat_completion_source: 'custom',
+        custom_model: 'deepseek/deepseek-v4-flash',
+        custom_url: PROXY,
+    };
+
+    it('recognises a Custom connection whose URL the resolver knows, and only that', () => {
+        const found = connectionFrom(settings, (url) => (url === PROXY ? facts() : null));
+        expect(found).toMatchObject({ source: 'custom', model: 'deepseek/deepseek-v4-flash', nanovia: facts() });
+        expect(connectionFrom({ ...settings, custom_url: 'https://example.test/v1' }, () => null)).not.toHaveProperty(
+            'nanovia',
+        );
+        // The resolver is asked for the Custom source only.
+        const asked: string[] = [];
+        connectionFrom({ ...settings, chat_completion_source: 'openrouter' }, (url) => {
+            asked.push(url);
+            return facts();
+        });
+        expect(asked).toEqual([]);
+    });
+
+    it('is exactly as before without a resolver, with a throwing one or without a URL', () => {
+        expect(connectionFrom(settings)).toEqual(connectionFrom(settings, undefined));
+        expect(connectionFrom(settings)).not.toHaveProperty('nanovia');
+        const boom = () => {
+            throw new Error('boom');
+        };
+        expect(connectionFrom(settings, boom)).not.toHaveProperty('nanovia');
+        expect(connectionFrom({ ...settings, custom_url: '' }, () => facts())).not.toHaveProperty('nanovia');
+        expect(connectionFrom({ chat_completion_source: 'custom' }, () => facts())).not.toHaveProperty('nanovia');
+    });
+
+    it('takes the model from the connection when the preset names none', () => {
+        const found = connectionFrom({ chat_completion_source: 'custom', custom_url: PROXY }, () => facts());
+        expect(found?.model).toBe('deepseek/deepseek-v4-flash');
     });
 });
 
@@ -142,6 +197,71 @@ describe('providerHints', () => {
             (line) => line.key === 'temperature',
         );
         expect(noTemperature?.params).toEqual({ min: 0.6, max: 1.0, model: 'DeepSeek V4 Flash' });
+    });
+
+    describe('a Nanovia connection', () => {
+        const nanovia = (overrides: Partial<NanoviaProfileFacts> = {}, rest: Partial<ConnectionInfo> = {}) =>
+            connection({ source: 'custom', nanovia: facts(overrides), ...rest });
+
+        it('says how its policy treats the reasoning of the preset, never in OpenRouter terms', () => {
+            const cases: [Partial<NanoviaProfileFacts>, string][] = [
+                [{ reasoningPolicy: 'follow' }, 'nanoviaReasoningFollow'],
+                [{ reasoningPolicy: 'fixed', reasoningEffort: 'low' }, 'nanoviaReasoningFixed'],
+                [{ reasoningPolicy: 'off' }, 'nanoviaReasoningOff'],
+                [{ reasoningPolicy: 'default' }, 'nanoviaReasoningDefault'],
+                [{ reasoningPolicy: null }, 'nanoviaReasoningOther'],
+            ];
+            const banned = [
+                'reasoningOff',
+                'reasoningAuto',
+                'reasoningHiddenOnly',
+                'reasoningOn',
+                'reasoningOther',
+                'prefillEos',
+                'prefillEosContinue',
+                'openrouterProvider',
+                'temperature',
+            ];
+            for (const [override, key] of cases) {
+                const lines = providerHints(nanovia(override));
+                expect(lines[0], key).toMatchObject({ key, params: { name: 'Flash routed' } });
+                for (const line of lines) expect(banned).not.toContain(line.key);
+            }
+            expect(
+                providerHints(nanovia({ reasoningPolicy: 'fixed', reasoningEffort: 'low' }))[0]!.params,
+            ).toMatchObject({
+                effort: 'low',
+                model: 'deepseek/deepseek-v4-flash',
+            });
+            expect(
+                providerHints(nanovia({ reasoningPolicy: 'fixed', reasoningEffort: null }))[0]!.params,
+            ).toMatchObject({
+                effort: '—',
+            });
+        });
+
+        it('keeps the model-only hints, with the neutral temperature wording', () => {
+            const lines = providerHints(nanovia());
+            expect(lines.map((line) => line.key)).toEqual([
+                'nanoviaReasoningFollow',
+                'systemMerge',
+                'assistantDepth',
+                'temperatureNanovia',
+            ]);
+            expect(lines[3]!.params).toEqual({ min: 0.6, max: 1.0, model: 'DeepSeek V4 Flash', current: 0.8 });
+            const outside = providerHints(nanovia({}, { temperature: 1.6 }));
+            expect(outside.at(-1)?.key).toBe('temperatureOutside');
+        });
+
+        it('still tells about the connection when the model is not in the table', () => {
+            expect(
+                providerHints(nanovia({ modelId: 'z-ai/glm-5.3' }, { model: 'z-ai/glm-5.3' })).map((line) => line.key),
+            ).toEqual(['nanoviaReasoningFollow']);
+        });
+
+        it('has no OpenRouter quirks', () => {
+            expect([...modelQuirks(nanovia())].sort()).toEqual(['assistantDepth', 'systemMerge']);
+        });
     });
 
     it('gives other sources a generic reasoning hint and unknown models only the routing hint', () => {

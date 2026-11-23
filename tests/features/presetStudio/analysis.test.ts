@@ -6,6 +6,7 @@ import type { PresetAnalysis } from '../../../src/features/presetStudio/analysis
 import type { FindingKind, PresetFinding } from '../../../src/features/presetStudio/analysis-api';
 import type { PresetBody, PresetDraftState, PresetStore } from '../../../src/features/presetStudio/store-api';
 import type { App } from '../../../src/shared/contracts';
+import { FakeNanoviaApi, description, installNanovia, proxyUrl } from '../../helpers/nanovia';
 import { createTestHost, createTestI18n, createTestLogger } from '../../helpers/core-host';
 import type { TestHost } from '../../helpers/core-host';
 import { installStMock } from '../../helpers/st-mock';
@@ -592,6 +593,54 @@ describe('analysis.hints and the factory', () => {
         expect(env.analysis.hints()[4]!.text).toContain('(now —)');
         env.host.isChatCompletion = () => false;
         expect(env.analysis.hints()).toEqual([]);
+    });
+
+    describe('for a Nanovia connection', () => {
+        const live = () =>
+            (env.mock.context as unknown as Record<string, Record<string, unknown>>).chatCompletionSettings!;
+        const custom = (url: string) => {
+            Object.assign(live(), {
+                chat_completion_source: 'custom',
+                custom_model: 'deepseek/deepseek-v4-flash',
+                custom_url: url,
+            });
+        };
+        const asIs = ['reasoningOther', 'systemMerge', 'assistantDepth', 'temperature'];
+
+        it('gives Nanovia hints, no OpenRouter wording and no OpenRouter provider tip', () => {
+            const api = new FakeNanoviaApi();
+            api.urls.set(proxyUrl('abc123'), description('abc123', { name: 'Flash routed' }));
+            const installed = installNanovia(env.app, api);
+            try {
+                custom(proxyUrl('abc123'));
+                const hints = env.analysis.hints();
+                expect(hints.map((hint) => hint.key)).toEqual([
+                    'nanoviaReasoningFollow',
+                    'systemMerge',
+                    'assistantDepth',
+                    'temperatureNanovia',
+                ]);
+                expect(hints[0]!.text).toContain('Nanovia connection “Flash routed”');
+                for (const hint of hints) expect(hint.text).not.toMatch(/OpenRouter/);
+                expect(hints[3]!.text).toBe(
+                    'DeepSeek V4 Flash: a starting temperature range is 0.6–1 (now 0.8); verify live, NanoGPT routes to several hosts that may scale it differently.',
+                );
+            } finally {
+                installed.remove();
+            }
+        });
+
+        it('treats a Custom endpoint that is not Nanovia, and a stack without Nanovia, as before', () => {
+            const installed = installNanovia(env.app, new FakeNanoviaApi());
+            try {
+                custom('https://example.test/v1');
+                expect(env.analysis.hints().map((hint) => hint.key)).toEqual(asIs);
+            } finally {
+                installed.remove();
+            }
+            custom(proxyUrl('abc123'));
+            expect(env.analysis.hints().map((hint) => hint.key)).toEqual(asIs);
+        });
     });
 
     it('returns the API itself with `api`, install() disposers and dispose()', () => {

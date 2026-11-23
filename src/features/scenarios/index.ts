@@ -34,7 +34,7 @@ export const scenariosModule: MaestroModule<ScenariosSettings> = {
             log,
             onFailure: (id) => app.ui.notice(app.i18n.t('scn.failed', { id }), { level: 'warn' }),
             // A scenario that asks for «no reasoning» reaches a Nanovia connection as effort 'none', like OpenRouter.
-            mapsReasoningOff: (url) => Boolean(adaptersOf(app).nanovia?.describeUrl(url)),
+            mapsReasoningOff: (url) => Boolean(adaptersOf(app)?.nanovia?.describeUrl(url)),
         });
         const on = (key: string, handler: (...args: unknown[]) => unknown, last = false): void => {
             const name = app.host.events.name(key);

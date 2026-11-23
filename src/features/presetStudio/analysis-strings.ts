@@ -123,6 +123,18 @@ export const ANALYSIS_STRINGS: I18nParts = {
             '{model}: temperature {current} is outside the usual {min}–{max} — check that it is intended.',
         'm34.an.hint.openrouterProvider':
             'OpenRouter picks the provider itself: it may change from turn to turn, and with it the quality and the prompt cache. Pin a provider in the connection settings.',
+        'm34.an.hint.nanoviaReasoningFollow':
+            'Nanovia connection “{name}”: reasoning follows the Reasoning Effort of this preset, and Nanovia translates it to what {model} supports.',
+        'm34.an.hint.nanoviaReasoningFixed':
+            'Nanovia connection “{name}” fixes reasoning at {effort}: the preset’s Reasoning Effort does not matter.',
+        'm34.an.hint.nanoviaReasoningOff':
+            'Nanovia connection “{name}” keeps reasoning off (down to the lowest effort when {model} always reasons): the preset’s Reasoning Effort does not matter.',
+        'm34.an.hint.nanoviaReasoningDefault':
+            'Nanovia connection “{name}” sends no reasoning setting: the model’s own default decides, whatever the preset’s Reasoning Effort says.',
+        'm34.an.hint.nanoviaReasoningOther':
+            'Reasoning is set by the Nanovia connection “{name}”, not by the preset: check its reasoning policy in the Nanovia panel.',
+        'm34.an.hint.temperatureNanovia':
+            '{model}: a starting temperature range is {min}–{max} (now {current}); verify live, NanoGPT routes to several hosts that may scale it differently.',
     },
     ru: {
         'm34.an.drop.missing': 'Такого блока нет: запись в списке ссылается на несуществующий блок.',
@@ -236,5 +248,17 @@ export const ANALYSIS_STRINGS: I18nParts = {
             '{model}: температура {current} вне обычного диапазона {min}–{max} — проверь, так ли задумано.',
         'm34.an.hint.openrouterProvider':
             'OpenRouter сам выбирает провайдера: от хода к ходу он может смениться, а с ним качество и кэш промпта. Закрепи провайдера в настройках подключения.',
+        'm34.an.hint.nanoviaReasoningFollow':
+            'Подключение Nanovia «{name}»: рассуждения следуют «Reasoning Effort» этого пресета, а Nanovia переводит его в то, что умеет {model}.',
+        'm34.an.hint.nanoviaReasoningFixed':
+            'Подключение Nanovia «{name}» держит рассуждения на уровне {effort}: «Reasoning Effort» пресета ни на что не влияет.',
+        'm34.an.hint.nanoviaReasoningOff':
+            'Подключение Nanovia «{name}» держит рассуждения выключенными (на самом низком уровне, если {model} рассуждает всегда): «Reasoning Effort» пресета ни на что не влияет.',
+        'm34.an.hint.nanoviaReasoningDefault':
+            'Подключение Nanovia «{name}» не передаёт настройку рассуждений: решает умолчание самой модели, что бы ни стояло в «Reasoning Effort» пресета.',
+        'm34.an.hint.nanoviaReasoningOther':
+            'Рассуждениями управляет подключение Nanovia «{name}», а не пресет: проверь его политику рассуждений в панели Nanovia.',
+        'm34.an.hint.temperatureNanovia':
+            '{model}: начальный диапазон температуры — {min}–{max} (сейчас {current}); проверь вживую, NanoGPT направляет к разным хостам, и шкала у них может отличаться.',
     },
 };
