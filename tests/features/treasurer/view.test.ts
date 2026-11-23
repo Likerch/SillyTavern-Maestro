@@ -6,6 +6,8 @@ import { TREASURER_TAB, treasurerTab } from '../../../src/features/treasurer';
 import type { TreasurerService } from '../../../src/features/treasurer';
 import type { PultTab } from '../../../src/shared/contracts';
 import { changeChat } from '../../helpers/lore-app';
+import { FakeNanoviaApi, installNanovia } from '../../helpers/nanovia';
+import type { InstalledNanovia } from '../../helpers/nanovia';
 import { chatMessage, createTreasurerStand, userMessage, wait } from './treasurer-app';
 import type { TreasurerStand } from './treasurer-app';
 
@@ -213,6 +215,93 @@ describe('M21 tab «Расходы»', () => {
         const turns = rowTexts(sections(container).get('By turn'));
         expect(turns[0]).toHaveLength(10);
         expect(sections(container).get('By turn')?.textContent).not.toContain('Officina');
+    });
+
+    describe('Nanovia (release 1.35)', () => {
+        let nanovia: InstalledNanovia | null = null;
+
+        afterEach(() => {
+            nanovia?.remove();
+            nanovia = null;
+        });
+
+        const withUsage = (totals: Partial<FakeNanoviaApi['totals']>): FakeNanoviaApi => {
+            const api = new FakeNanoviaApi();
+            api.totals = { ...api.totals, ...totals };
+            nanovia = installNanovia(env.app, api);
+            return api;
+        };
+
+        it('shows the real cost and, apart from it, the pay-as-you-go equivalent with the subscription note', async () => {
+            withUsage({ requests: 12, costUsd: 0.25, equivalentUsd: 1.5 });
+            dispose = tab.render(container);
+            await until(() => container.querySelectorAll('.maestro-m21-day').length > 0);
+            const totals = sections(container).get('Totals')!;
+            const lines = [...totals.querySelectorAll('.maestro-m21-nanovia .maestro-kv')].map(
+                (row) => row.textContent,
+            );
+            expect(lines).toEqual([
+                'Nanovia today, real cost$0.25, 12 requests',
+                'Equivalent at pay-as-you-go prices$1.50',
+            ]);
+            const note = totals.querySelector('.maestro-m21-nanovia .maestro-m21-note')?.textContent ?? '';
+            expect(note).toContain('count as $0');
+            expect(note).toContain('never counts toward the caps');
+            // The equivalent is a separate, muted line, not a row of the table.
+            expect(totals.querySelector('table')?.textContent).not.toContain('1.50');
+            expect(totals.querySelector('.maestro-m21-nanovia .maestro-m21-muted')?.textContent).toContain('$1.50');
+        });
+
+        it('never feeds the totals, the caps or the background budget', async () => {
+            const api = withUsage({ requests: 500, costUsd: 0, equivalentUsd: 9999 });
+            await turn(0.01);
+            const before = {
+                day: service.summary('day').totalUsd,
+                lines: service.summary('day').lines,
+                background: env.app.cost.summary().backgroundTodayUsd,
+                capReached: env.app.cost.backgroundCapReached(),
+                limitReached: service.limitReached(),
+            };
+            dispose = tab.render(container);
+            await until(() => container.querySelectorAll('.maestro-m21-day').length > 0);
+            api.record();
+            await wait(350);
+            expect(service.summary('day').totalUsd).toBe(before.day);
+            expect(service.summary('day').lines).toEqual(before.lines);
+            expect(env.app.cost.summary().backgroundTodayUsd).toBe(before.background);
+            expect(env.app.cost.backgroundCapReached()).toBe(before.capReached);
+            expect(service.limitReached()).toBe(before.limitReached);
+            expect(before.day).toBeLessThan(1);
+            expect(container.textContent).toContain('$9,999.00');
+        });
+
+        it('redraws when Nanovia records a request', async () => {
+            const api = withUsage({ requests: 1, costUsd: 0, equivalentUsd: 0.1 });
+            dispose = tab.render(container);
+            await until(() => container.querySelectorAll('.maestro-m21-day').length > 0);
+            expect(sections(container).get('Totals')?.textContent).toContain('$0.10');
+            api.totals = { ...api.totals, requests: 2, equivalentUsd: 0.2 };
+            api.record();
+            await wait(350);
+            expect(sections(container).get('Totals')?.textContent).toContain('$0.20');
+            if (typeof dispose === 'function') dispose();
+            dispose = undefined;
+            expect(api.recordListeners.size).toBe(0);
+        });
+
+        it('is not there without Nanovia or without its usage feature', async () => {
+            dispose = tab.render(container);
+            await until(() => container.querySelectorAll('.maestro-m21-day').length > 0);
+            expect(container.querySelector('.maestro-m21-nanovia')).toBeNull();
+            expect(container.textContent).not.toContain('Nanovia');
+            if (typeof dispose === 'function') dispose();
+
+            const api = withUsage({ equivalentUsd: 5 });
+            delete api.usage;
+            dispose = tab.render(container);
+            await until(() => container.querySelectorAll('.maestro-m21-day').length > 0);
+            expect(container.querySelector('.maestro-m21-nanovia')).toBeNull();
+        });
     });
 
     it('redraws after new spend', async () => {

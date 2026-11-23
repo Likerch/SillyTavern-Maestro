@@ -1,6 +1,7 @@
 // Pult tab «Расходы» (M21): totals of the last turn, the session and today by source (USD and Anlas), the per-turn
 // table of the chat, a plain HTML/CSS bar chart of the last days, and the background cap / overall daily limit
 // (the same core settings paths the Settings tab writes). Estimated entries (no cost in the answer) are marked.
+import { adaptersOf } from '../../adapters';
 import { NEIGHBOUR_SOURCES, lineOf } from '../../domain/treasurer-spend';
 import type { App, CoreSettings, PultTab } from '../../shared/contracts';
 import { banner, emptyState, section } from '../../ui/components/card';
@@ -41,6 +42,7 @@ export const M21_CSS = `
     border: 1px dashed currentColor; opacity: 0.8; white-space: nowrap; }
 .maestro-m21-total td { font-weight: 600; }
 .maestro-m21-muted { opacity: 0.6; }
+.maestro-m21-nanovia { margin-top: 8px; }
 .maestro-m21-chart { display: flex; align-items: flex-end; gap: 3px; height: 120px; padding: 4px 0; }
 .maestro-m21-day { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: stretch;
     height: 100%; }
@@ -112,6 +114,28 @@ export function treasurerTab(app: App, service: TreasurerService): PultTab {
         return [usd(total), anyEstimated ? estimated() : null];
     };
 
+    /**
+     * Nanovia's own view of today (release 1.35): the real cost and, apart from it, what the same requests would cost
+     * at pay-as-you-go prices. The equivalent is information only: nothing here feeds a cap, a limit or the meter.
+     */
+    const nanoviaView = (): HTMLElement | null => {
+        const usage = adaptersOf(app)?.nanovia?.usage();
+        if (!usage) return null;
+        return el('div', { class: 'maestro-m21-nanovia' }, [
+            el('div', { class: 'maestro-kv' }, [
+                el('span', { text: t('m21.nanovia.real') }),
+                el('strong', {
+                    text: t('m21.nanovia.realValue', { usd: usd(usage.costUsd), requests: usage.requests }),
+                }),
+            ]),
+            el('div', { class: 'maestro-kv maestro-m21-muted' }, [
+                el('span', { text: t('m21.nanovia.equivalent') }),
+                el('strong', { text: usd(usage.equivalentUsd) }),
+            ]),
+            el('div', { class: 'maestro-m21-note', text: t('m21.nanovia.note') }),
+        ]);
+    };
+
     const totalsView = (): HTMLElement => {
         const periods: { key: string; summary: SpendSummary }[] = [
             { key: 'm21.col.turn', summary: service.summary('turn') },
@@ -153,6 +177,7 @@ export function treasurerTab(app: App, service: TreasurerService): PultTab {
                 class: 'maestro-m21-note',
                 text: t('m21.sessionSince', { time: formatTime(service.sessionStart(), i18n) }),
             }),
+            nanoviaView(),
         ]);
     };
 
@@ -389,6 +414,9 @@ export function treasurerTab(app: App, service: TreasurerService): PultTab {
                     if (path.startsWith('core.dailyLimit') || path === 'core.backgroundDailyCapUsd') refresh();
                 }),
             ];
+            // Nanovia's records and a Nanovia that loads while the tab is open (both cost nothing without it).
+            const nanovia = adaptersOf(app)?.nanovia;
+            if (nanovia) offs.push(nanovia.onUsage(refresh), nanovia.onChange(refresh));
             draw();
             void loadDays();
             return () => {

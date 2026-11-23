@@ -79,6 +79,13 @@ export const M21_STRINGS: I18nParts = {
         'm21.limits.action.stopBackground': 'Stop background tasks',
         'm21.limits.openSettings': 'All settings',
 
+        'm21.nanovia.real': 'Nanovia today, real cost',
+        'm21.nanovia.realValue': '{usd}, {requests} requests',
+        'm21.nanovia.equivalent': 'Equivalent at pay-as-you-go prices',
+        'm21.nanovia.note':
+            'Requests the Nanovia subscription covers count as $0 here and in every limit. The equivalent is for ' +
+            'information only: it never counts toward the caps or the background budget.',
+
         'm21.mode.economy': 'Economy',
         'm21.mode.balanced': 'Balanced',
         'm21.mode.cinema': 'Cinema',
@@ -173,6 +180,13 @@ export const M21_STRINGS: I18nParts = {
         'm21.limits.action.economy': 'Перейти в «Экономный»',
         'm21.limits.action.stopBackground': 'Остановить фоновые задачи',
         'm21.limits.openSettings': 'Все настройки',
+
+        'm21.nanovia.real': 'Nanovia сегодня, реальная стоимость',
+        'm21.nanovia.realValue': '{usd}, запросов: {requests}',
+        'm21.nanovia.equivalent': 'Эквивалент по ценам «плати за использование»',
+        'm21.nanovia.note':
+            'Запросы, которые покрыла подписка Nanovia, считаются здесь и в любом лимите как $0. Эквивалент — только ' +
+            'для сведения: он не входит ни в потолки, ни в фоновый бюджет.',
 
         'm21.mode.economy': 'Экономный',
         'm21.mode.balanced': 'Сбалансированный',
