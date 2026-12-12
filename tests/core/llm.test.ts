@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
     BREAKER_OPEN_MS,
     createLlmClient,
+    customEffortLadder,
     extractReply,
     looksLikeRefusal,
     matchesSchema,
@@ -196,19 +197,21 @@ describe('llm client: request shape', () => {
         replies.push(completion('{"score": 1}'), completion('Hi.'), completion('Ok.'), completion('Yes.'));
         await client.request(ask({ schema: SCHEMA, maxTokens: 80 }));
         expect(calls[0]!.override).toMatchObject({ reasoning_effort: 'none' });
-        // The assistant keeps the model's reasoning, another custom profile keeps its own default.
+        expect(calls[0]!.override).not.toHaveProperty('custom_include_body');
+        // The assistant keeps the model's reasoning; a plain custom profile gets the effort through the include body.
         await client.request(ask({ task: 'assistant', maxTokens: 80 }));
         expect(calls[1]!.override).not.toHaveProperty('reasoning_effort');
         await client.request(ask({ task: 'revision' }));
         expect(calls[2]!.profileId).toBe('p-default');
         expect(calls[2]!.override).not.toHaveProperty('reasoning_effort');
+        expect(calls[2]!.override).toMatchObject({ custom_include_body: 'reasoning_effort: none' });
         // An explicit effort is sent as given.
         await client.request(ask({ reasoning: 'high' }));
         expect(calls[3]!.override).toMatchObject({ reasoning_effort: 'high' });
         expect(asked).toContain('p-judge');
     });
 
-    it('a failing resolver changes nothing', async () => {
+    it('a failing resolver: the profile counts as plain Custom', async () => {
         (mock.extensionSettings as Record<string, unknown>).connectionManager = {
             profiles: [{ id: 'p-judge', api: 'custom' }],
         };
@@ -221,6 +224,85 @@ describe('llm client: request shape', () => {
         const result = await client.request(ask());
         expect(result).toMatchObject({ ok: true });
         expect(calls[0]!.override).not.toHaveProperty('reasoning_effort');
+        expect(calls[0]!.override).toMatchObject({ custom_include_body: 'reasoning_effort: none' });
+    });
+
+    describe('plain Custom profiles (Unquant): the effort through custom_include_body', () => {
+        const rejected = () => new Error('API request failed', { cause: new Error('Bad Request') });
+        const useCustom = (model = 'deepseek-v4.1-flash-1017') => {
+            (mock.extensionSettings as Record<string, unknown>).connectionManager = {
+                profiles: [
+                    { id: 'p-judge', api: 'custom', model },
+                    { id: 'p-default', api: 'custom', model: 'other-model' },
+                ],
+            };
+        };
+        const efforts = () => calls.map((call) => call.override['custom_include_body']);
+
+        it('turns reasoning off for background tasks; the assistant keeps the default; an explicit effort goes as given', async () => {
+            useCustom();
+            const { client } = setup({ profiles: { judge: 'p-judge', assistant: 'p-judge', default: 'p-default' } });
+            replies.push(completion('{"score": 1}'), completion('Hi.'), completion('Ok.'));
+            await client.request(ask({ schema: SCHEMA }));
+            await client.request(ask({ task: 'assistant' }));
+            await client.request(ask({ reasoning: 'high' }));
+            expect(efforts()).toEqual(['reasoning_effort: none', undefined, 'reasoning_effort: high']);
+            expect(calls[0]!.override).not.toHaveProperty('reasoning_effort');
+            expect(calls[1]!.override).not.toHaveProperty('reasoning_effort');
+        });
+
+        it('a provider that refuses «none» (GLM-5.3-Flash) gets «low», at once and without opening the breaker', async () => {
+            useCustom('glm-5.3-flash');
+            const { client } = setup();
+            replies.push(rejected(), completion('{"score": 2}'));
+            const result = await client.request(ask({ schema: SCHEMA }));
+            expect(result).toMatchObject({ ok: true, data: { score: 2 } });
+            expect(efforts()).toEqual(['reasoning_effort: none', 'reasoning_effort: low']);
+            expect(client.breaker('p-judge').failures).toBe(0);
+            // The accepted step is remembered for this profile and model: the next request starts with «low».
+            replies.push(completion('{"score": 3}'));
+            await client.request(ask({ schema: SCHEMA }));
+            expect(efforts()[2]).toBe('reasoning_effort: low');
+        });
+
+        it('when no effort is taken, the request goes without one (the provider default)', async () => {
+            useCustom();
+            const { client } = setup();
+            replies.push(rejected(), rejected(), completion('Fine.'));
+            const result = await client.request(ask());
+            expect(result).toMatchObject({ ok: true, text: 'Fine.' });
+            expect(efforts()).toEqual(['reasoning_effort: none', 'reasoning_effort: low', undefined]);
+        });
+
+        it('a 400 that is not the effort ends as before: the transport retries, then a failure', async () => {
+            useCustom();
+            const { client } = setup();
+            replies.push(rejected(), rejected(), rejected(), rejected(), rejected());
+            const result = await client.request(ask());
+            expect(result).toMatchObject({ ok: false });
+            expect(result.error).toMatch(/Bad Request/);
+            // none, low, then the provider default with its two transport retries.
+            expect(efforts()).toEqual([
+                'reasoning_effort: none',
+                'reasoning_effort: low',
+                undefined,
+                undefined,
+                undefined,
+            ]);
+            // Nothing was accepted, so the next request starts from «none» again.
+            replies.push(completion('Fine.'));
+            await client.request(ask());
+            expect(efforts()[5]).toBe('reasoning_effort: none');
+        });
+
+        it('a Nanovia profile (mapsOff) gets reasoning_effort, not the include body', async () => {
+            useCustom();
+            const { client } = setup({ mapsReasoningOff: () => true });
+            replies.push(completion('Fine.'));
+            await client.request(ask());
+            expect(calls[0]!.override).toMatchObject({ reasoning_effort: 'none' });
+            expect(calls[0]!.override).not.toHaveProperty('custom_include_body');
+        });
     });
 
     it('marks its own requests with the signal it hands to sendRequest', async () => {
@@ -613,5 +695,18 @@ describe('reasoningOverride', () => {
         expect(reasoningOverride('judge', 'custom', 'low', true)).toBe('low');
         expect(reasoningOverride('assistant', 'custom', undefined, true)).toBeUndefined();
         expect(reasoningOverride('assistant', 'openrouter', 'off', true)).toBe('none');
+    });
+});
+
+describe('customEffortLadder', () => {
+    it('steps «none» down to «low» and then to nothing, only for a plain Custom profile', () => {
+        expect(customEffortLadder('judge', 'custom')).toEqual(['none', 'low', null]);
+        expect(customEffortLadder('judge', 'custom', 'off')).toEqual(['none', 'low', null]);
+        expect(customEffortLadder('judge', 'custom', 'high')).toEqual(['high', null]);
+        expect(customEffortLadder('assistant', 'custom')).toEqual([]);
+        expect(customEffortLadder('assistant', 'custom', 'off')).toEqual(['none', 'low', null]);
+        expect(customEffortLadder('judge', 'custom', undefined, true)).toEqual([]);
+        expect(customEffortLadder('judge', 'openrouter')).toEqual([]);
+        expect(customEffortLadder('judge', undefined)).toEqual([]);
     });
 });

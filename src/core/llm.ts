@@ -91,12 +91,25 @@ interface Spent {
     completion: number;
 }
 
+/** How one attempt is sent: structured output, the profile's API and the reasoning effort for a plain Custom profile. */
+interface SendOptions {
+    useSchema: boolean;
+    api: string | undefined;
+    mapsOff: boolean;
+    /** The effort sent through `custom_include_body` (a plain Custom profile); null/undefined = none sent. */
+    effort: string | null | undefined;
+    /** A 400 may still be the effort's fault: return it at once, the caller tries the next effort. */
+    canStepDown: boolean;
+}
+
 export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
     const { host, settings, cost, log } = deps;
     const backoff = deps.backoffMs ?? DEFAULT_BACKOFF_MS;
     const now = deps.now ?? Date.now;
     const breakers = new Map<string, BreakerState>();
     const interceptors = new Set<LlmInterceptor>();
+    /** Plain Custom profiles: the step of the effort ladder the provider accepted (profile, model, wanted effort). */
+    const acceptedEffort = new Map<string, number>();
 
     function intercept(request: LlmRequest): LlmRequest {
         let current = request;
@@ -132,13 +145,18 @@ export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
         return service;
     }
 
-    /** The API of a Connection Manager profile ('openrouter', 'openai', …), undefined when unknown. */
-    function profileApi(profileId: string): string | undefined {
+    /** The API ('openrouter', 'custom', …) and model of a Connection Manager profile, undefined when unknown. */
+    function profileInfo(profileId: string): { api: string | undefined; model: string | undefined } {
         const context: Partial<STContext> = host.ctx();
         const manager = context.extensionSettings?.connectionManager as { profiles?: unknown } | undefined;
         const list = Array.isArray(manager?.profiles) ? (manager.profiles as Record<string, unknown>[]) : [];
-        const api = list.find((profile) => profile?.id === profileId)?.api;
-        return typeof api === 'string' ? api : undefined;
+        const profile = list.find((entry) => entry?.id === profileId);
+        const api = profile?.api;
+        const model = profile?.model;
+        return {
+            api: typeof api === 'string' ? api : undefined,
+            model: typeof model === 'string' ? model : undefined,
+        };
     }
 
     /** The profile's provider layer maps reasoning 'none' to what the model supports; a failing resolver says no. */
@@ -199,9 +217,10 @@ export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
         service: ConnectionManager,
         profileId: string,
         request: LlmRequest,
-        useSchema: boolean,
+        options: SendOptions,
         spent: Spent,
     ): Promise<SendOutcome> {
+        const { useSchema } = options;
         // Our own controller per attempt: its signal identifies this request at the fetch level.
         const controller = new AbortController();
         const outer = request.signal;
@@ -220,7 +239,7 @@ export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
                     includePreset: false,
                     includeInstruct: true,
                 },
-                buildOverride(request, useSchema, profileApi(profileId), mapsOff(profileId)),
+                buildOverride(request, useSchema, options.api, options.mapsOff, options.effort),
             );
             recordCost(request.task, raw, spent);
             return { kind: 'ok', raw };
@@ -237,15 +256,16 @@ export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
         service: ConnectionManager,
         profileId: string,
         request: LlmRequest,
-        useSchema: boolean,
+        options: SendOptions,
         spent: Spent,
     ): Promise<SendOutcome> {
         for (let attempt = 0; ; attempt++) {
             if (request.signal?.aborted) return { kind: 'aborted' };
-            const outcome = await sendOnce(service, profileId, request, useSchema, spent);
+            const outcome = await sendOnce(service, profileId, request, options, spent);
             if (outcome.kind !== 'error') return outcome;
+            if (options.canStepDown && paramRejected(outcome.error)) return outcome;
             const delay = backoff[attempt];
-            if (delay === undefined || !retryable(outcome.error, useSchema)) return outcome;
+            if (delay === undefined || !retryable(outcome.error, options.useSchema)) return outcome;
             log.debug(
                 `request ${request.task} via ${profileId} failed, retry ${attempt + 1}`,
                 errorText(outcome.error),
@@ -261,20 +281,38 @@ export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
         request: LlmRequest,
         spent: Spent,
     ): Promise<{ final: boolean; result: LlmResult<T> }> {
+        const { api, model } = profileInfo(profileId);
+        const offMapped = mapsOff(profileId);
+        const ladder = customEffortLadder(request.task, api, request.reasoning, offMapped);
+        const ladderKey = `${profileId}\u0000${model ?? ''}\u0000${ladder[0] ?? ''}`;
+        const firstStep = Math.min(acceptedEffort.get(ladderKey) ?? 0, Math.max(ladder.length - 1, 0));
+        let step = firstStep;
         let useSchema = Boolean(request.schema);
-        for (let pass = 0; pass < 2; pass++) {
-            const sent = await sendWithRetries(service, profileId, request, useSchema, spent);
+        let schemaDropped = false;
+        for (;;) {
+            const canStepDown = step < ladder.length - 1;
+            const options: SendOptions = { useSchema, api, mapsOff: offMapped, effort: ladder[step], canStepDown };
+            const sent = await sendWithRetries(service, profileId, request, options, spent);
             if (sent.kind === 'aborted') return { final: true, result: { ok: false, error: 'aborted' } };
             if (sent.kind === 'error') {
-                if (useSchema && pass === 0 && schemaRejected(sent.error)) {
+                if (canStepDown && paramRejected(sent.error)) {
+                    const next = ladder[step + 1] ?? 'the provider default';
+                    log.debug(`profile ${profileId} rejected reasoning_effort ${ladder[step]}; trying ${next}`);
+                    step += 1;
+                    continue;
+                }
+                if (useSchema && !schemaDropped && schemaRejected(sent.error)) {
                     log.debug(`profile ${profileId} rejected json_schema; asking with instructions only`);
                     useSchema = false;
+                    schemaDropped = true;
+                    step = firstStep;
                     continue;
                 }
                 failed(profileId);
                 log.warn(`request ${request.task} via ${profileId} failed`, errorText(sent.error));
                 return { final: false, result: { ok: false, error: `transport: ${errorText(sent.error)}` } };
             }
+            if (ladder.length > 0) acceptedEffort.set(ladderKey, step);
 
             const reply = extractReply(sent.raw);
             const text = stripThinking(reply.text).trim();
@@ -309,9 +347,10 @@ export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
                     succeeded(profileId);
                     return { final: true, result: { ok: false, error: 'length', text, truncated: true } };
                 }
-                if (pass === 0) {
+                if (!schemaDropped) {
                     log.debug(`request ${request.task}: unparsable JSON, retrying without json_schema`);
                     useSchema = false;
+                    schemaDropped = true;
                     continue;
                 }
                 failed(profileId);
@@ -332,7 +371,6 @@ export function createLlmClient(deps: LlmClientDeps): LlmClientImpl {
                 result: dropUndefined({ ok: true, text, data: text as T, truncated: reply.truncated || undefined }),
             };
         }
-        return { final: false, result: { ok: false, error: 'parse' } };
     }
 
     return {
@@ -418,9 +456,10 @@ function toWire(message: LlmMessage): WireMessage {
 /**
  * Background tasks do not reason: the profile's preset is not applied (includePreset: false), so a reasoning model
  * (DeepSeek V4 on OpenRouter) thinks by default and a short task spends its whole budget on thoughts and answers
- * nothing. OpenRouter takes the effort as given ('none'); other APIs keep their own default. A profile whose provider
- * layer maps 'none' to what the model supports (`mapsOff`: a Nanovia connection does, down to the lowest effort when the
- * model always reasons) is treated like OpenRouter.
+ * nothing. OpenRouter takes the effort as given ('none'). A profile whose provider layer maps 'none' to what the model
+ * supports (`mapsOff`: a Nanovia connection does, down to the lowest effort when the model always reasons) is treated
+ * like OpenRouter. A plain Custom profile gets its effort through `custom_include_body` instead (customEffortLadder);
+ * other APIs keep their own default.
  */
 export function reasoningOverride(
     task: string,
@@ -431,6 +470,26 @@ export function reasoningOverride(
     if (reasoning && reasoning !== 'off') return reasoning;
     if (!reasoning && REASONING_TASKS.has(task)) return undefined;
     return api === 'openrouter' || mapsOff ? 'none' : undefined;
+}
+
+/**
+ * A plain Custom (OpenAI-compatible) profile — not one whose provider layer maps the effort (`mapsOff`, Nanovia). ST
+ * forwards `reasoning_effort` for the Custom source only to OpenAI's own reasoning models, so for any other model the
+ * effort goes out through `custom_include_body`, which ST merges into the body. Without it a reasoning model thinks at
+ * its provider's default (Unquant's DeepSeek V4.1 Flash: high) and a short task spends its whole budget on thoughts.
+ * Providers differ in what they take (Unquant: DeepSeek accepts 'none', GLM-5.3-Flash always reasons and answers 400),
+ * so this is the order to try after a 400: null = send nothing, the provider's default. Empty = no effort to send.
+ */
+export function customEffortLadder(
+    task: string,
+    api: string | undefined,
+    reasoning?: LlmRequest['reasoning'],
+    mapsOff = false,
+): readonly (string | null)[] {
+    if (api !== 'custom' || mapsOff) return [];
+    const wanted = reasoningOverride(task, 'openrouter', reasoning);
+    if (wanted === undefined) return [];
+    return wanted === 'none' ? ['none', 'low', null] : [wanted, null];
 }
 
 /** Structured answers get room even when a provider still reasons a little (a director verdict asked for 80). */
@@ -445,11 +504,13 @@ function buildOverride(
     useSchema: boolean,
     api?: string,
     mapsOff = false,
+    customEffort?: string | null,
 ): Record<string, unknown> {
     const tools = request.tools && request.tools.length > 0 ? request.tools : undefined;
     return dropUndefined({
         temperature: request.temperature,
         reasoning_effort: reasoningOverride(request.task, api, request.reasoning, mapsOff),
+        custom_include_body: customEffort ? `reasoning_effort: ${customEffort}` : undefined,
         json_schema:
             useSchema && request.schema
                 ? { name: request.schema.name, strict: true, value: request.schema.schema }
@@ -705,6 +766,14 @@ function retryable(error: unknown, useSchema: boolean): boolean {
 
 function schemaRejected(error: unknown): boolean {
     return /json_schema|response_format|structured output|schema/i.test(errorText(error));
+}
+
+/**
+ * The provider refused a request parameter. ST passes only the status text of a failed Custom request to the page
+ * ('Bad Request'), so a 400/422 cannot say which field it was; a reasoning effort is the likely one when we sent it.
+ */
+function paramRejected(error: unknown): boolean {
+    return /Bad Request|Unprocessable|invalid_request|reasoning/i.test(errorText(error));
 }
 
 /* ------------------------------------------------------------------ helpers */
