@@ -1731,9 +1731,9 @@ registerSchema('maestro_des_seed', (ctx, rng) => {
 
 // «Персона для персонажа» (M41, src/domain/persona-create.ts, schema 'maestro_persona_create', task
 // 'persona.create'): the player's character for the card of the request. The name comes from the player's comment
-// («зовут Мира»), else the first stand name no earlier attempt took; the title is the comment's first phrase; the
-// background names the card's character and the first lore entry the request gives; six outfits (Russian names and
-// wordings, English tags). `[mock:outfits:N]` in the comment gives N outfits (fewer than five makes Maestro ask once
+// («зовут Мира»), else the first stand name that no earlier attempt took and the request does not list as taken; the
+// title is the comment's first phrase; the background names the card's character and the first lore entry the request
+// gives; six outfits (Russian names and wordings, English tags). `[mock:outfits:N]` in the comment gives N outfits (fewer than five makes Maestro ask once
 // more, and the retry gets six); `[mock:english]` writes the look in English (rejected as not Russian, then fixed).
 const PERSONA_NAMES = { ru: ['Мира', 'Ярослава', 'Рената', 'Тамара'], en: ['Mira', 'Yaroslava', 'Renata', 'Tamara'] };
 const PERSONA_OUTFITS = [
@@ -1769,7 +1769,10 @@ registerSchema('maestro_persona_create', (ctx) => {
     const comment = (/<player_comment>\n([\s\S]*?)\n<\/player_comment>/.exec(request)?.[1] ?? '')
         .replace(/\[mock:[^\]]*\]/gi, '')
         .trim();
-    const avoid = (/Earlier attempts were: (.+?)\. Make a different/.exec(request)?.[1] ?? '').split(', ');
+    const avoid = [
+        ...(/Earlier attempts were: (.+?)\. Make a different/.exec(request)?.[1] ?? '').split(', '),
+        ...(/\(never use them\): (.+?)\.\n/.exec(`${request}\n`)?.[1] ?? '').split(', '),
+    ];
     const lore = /<lore>\n\[[^\]·]+· ([^\]]+)\]/.exec(request)?.[1]?.trim() ?? '';
     const names = PERSONA_NAMES[russian ? 'ru' : 'en'];
     const name =

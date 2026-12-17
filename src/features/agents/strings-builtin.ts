@@ -117,7 +117,8 @@ const RU: Record<string, Entry> = {
         title: 'Персона для персонажа',
         desc: 'Создаёт персонажа игрока под карточку.',
         when: 'По кнопке «Создать персону».',
-        sources: 'Карточка, что она говорит о {{user}}, лор, твои пожелания.',
+        sources:
+            'Карточка, что она говорит о {{user}}, лор, твои пожелания, занятые имена персон (описание текущей — только с галочкой «Опираться на текущую персону»).',
     },
     'wardrobe.change': {
         title: 'Гардероб: переодевание',
@@ -241,7 +242,8 @@ const EN: Record<string, Entry> = {
         title: 'Persona for a character',
         desc: "Creates the player's character for a card.",
         when: 'By the «Create a persona» button.',
-        sources: 'The card, what it says about {{user}}, the lore, your wishes.',
+        sources:
+            "The card, what it says about {{user}}, the lore, your wishes, the taken persona names (the current persona's description only with «Build on the current persona»).",
     },
     'wardrobe.change': {
         title: 'Wardrobe: change of clothes',

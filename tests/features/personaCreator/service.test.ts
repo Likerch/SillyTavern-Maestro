@@ -171,6 +171,55 @@ describe('the model', () => {
         });
     });
 
+    it('sends the present persona only as a taken name, its description only when asked to build on it', async () => {
+        const env = createEnv();
+        const service = creator(env);
+        await service.generate(CARD, { comment: '' });
+        const plain = env.llm.requests[0]!.messages[1]!.content;
+        expect(plain).not.toContain('<persona_reference>');
+        expect(plain).not.toContain('Рыжий бард');
+        expect(plain).toContain('(never use them): Кай, Странник.');
+
+        await service.generate(CARD, { comment: '', useCurrent: true });
+        const based = env.llm.requests[1]!.messages[1]!.content;
+        expect(based).toContain('<persona_reference>');
+        expect(based).toContain('Рыжий бард с лютней.');
+        expect(based).toContain('(never use them): Странник.');
+    });
+
+    it('asks once more when the answer repeats a taken name, then hands it over with a warning', async () => {
+        const env = createEnv();
+        env.llm.answers = [
+            { ok: true, data: personaAnswer({ name: 'Кай' }) },
+            { ok: true, data: personaAnswer({ name: 'Ирма' }) },
+        ];
+        const result = await creator(env).generate(CARD, { comment: '' });
+        expect(result).toMatchObject({ ok: true, draft: { name: 'Ирма' } });
+        expect(result.ok && result.takenName).toBeFalsy();
+        expect(env.llm.requests).toHaveLength(2);
+        expect(env.llm.requests[1]!.messages[1]!.content).toContain(
+            'Your previous answer was rejected: the name "Кай" is taken.',
+        );
+
+        // An earlier attempt counts too; twice the same: the draft comes back with the name to change.
+        const twice = createEnv();
+        twice.llm.answers = [
+            { ok: true, data: personaAnswer({ name: 'Мира Северная' }) },
+            { ok: true, data: personaAnswer({ name: 'Мира' }) },
+        ];
+        const again = await creator(twice).generate(CARD, { comment: '', avoid: ['Мира'] });
+        expect(again).toMatchObject({ ok: true, draft: { name: 'Мира' }, takenName: 'Мира' });
+        expect(twice.llm.requests).toHaveLength(2);
+
+        // Built on the present persona, its name may stay.
+        const kept = createEnv();
+        kept.llm.answers = [{ ok: true, data: personaAnswer({ name: 'Кай' }) }];
+        const same = await creator(kept).generate(CARD, { comment: '', useCurrent: true, avoid: ['Кай'] });
+        expect(same).toMatchObject({ ok: true, draft: { name: 'Кай' } });
+        expect(same.ok && same.takenName).toBeFalsy();
+        expect(kept.llm.requests).toHaveLength(1);
+    });
+
     it('reports no profile, a refusal, a failed request and a stop', async () => {
         const env = createEnv();
         env.llm.available = false;

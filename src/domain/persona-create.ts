@@ -257,8 +257,14 @@ export interface PersonaRequest {
     card: PersonaCardInput;
     /** What the card says about {{user}} (userMentions). */
     userLines: readonly string[];
-    /** The player's present persona (a reference, not the new character). */
+    /**
+     * The player's present persona. Its description is sent only with `useCurrent` (the player asked to build on it);
+     * otherwise only its name, as a taken one: a model shown a whole persona copies it (seen on prod with DeepSeek V4.1
+     * Flash without reasoning — the same name, look and background for another card).
+     */
     currentPersona?: { name: string; description: string } | null;
+    /** «Опираться на текущую персону»: the new character is built on the present persona. */
+    useCurrent?: boolean;
     /** Names of the personas already connected to this card. */
     existingPersonas?: readonly string[];
     lore: readonly PickedLoreEntry[];
@@ -281,6 +287,80 @@ const CARD_LIMITS = {
     comment: 1500,
 } as const;
 
+/* ------------------------------------------------------------------ taken names */
+
+/** Comparable words of a name: lower case, ё as е, letters and digits only. */
+function nameWords(name: string): string[] {
+    return name
+        .toLowerCase()
+        .replace(/ё/g, 'е')
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean);
+}
+
+/** The new character is built on the present persona: asked for, and there is a description to build on. */
+export function buildsOnCurrent(input: Pick<PersonaRequest, 'currentPersona' | 'useCurrent'>): boolean {
+    return input.useCurrent === true && !!input.currentPersona?.description.trim();
+}
+
+/**
+ * The names the new character may not have: the personas already linked to the card and the player's present persona
+ * (unless the new one is built on it, when its name may stay), each once.
+ */
+export function takenPersonaNames(
+    input: Pick<PersonaRequest, 'currentPersona' | 'useCurrent' | 'existingPersonas'>,
+): string[] {
+    const current = input.currentPersona?.name.trim() ?? '';
+    const keep = buildsOnCurrent(input) ? nameWords(current).join(' ') : '';
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of [current, ...(input.existingPersonas ?? [])]) {
+        const name = raw.trim();
+        const key = nameWords(name).join(' ');
+        if (!key || key === keep || seen.has(key)) continue;
+        seen.add(key);
+        out.push(name);
+    }
+    return out;
+}
+
+/**
+ * Names of the earlier attempts the new character may not repeat: all of them, but the present persona's own name
+ * when the new one is built on it (its variants keep that name).
+ */
+export function attemptNames(input: Pick<PersonaRequest, 'currentPersona' | 'useCurrent' | 'avoid'>): string[] {
+    const keep = buildsOnCurrent(input) ? nameWords(input.currentPersona?.name ?? '').join(' ') : '';
+    return (input.avoid ?? [])
+        .map((name) => name.trim())
+        .filter((name) => {
+            const key = nameWords(name).join(' ');
+            return !!key && key !== keep;
+        });
+}
+
+/**
+ * The first of `taken` that `name` repeats: the same name, the same first name («Милош» for «Милош Вейн», «Милош
+ * Ковач» too), or all words of the shorter one inside the longer; null when it is new.
+ */
+export function takenName(name: string, taken: readonly string[]): string | null {
+    const words = nameWords(name);
+    if (!words.length) return null;
+    for (const other of taken) {
+        const otherWords = nameWords(other);
+        if (!otherWords.length) continue;
+        const [shorter, longer] = words.length <= otherWords.length ? [words, otherWords] : [otherWords, words];
+        if (words[0] === otherWords[0] || shorter.every((word) => longer.includes(word))) return other;
+    }
+    return null;
+}
+
+/** An English note for the retry after an answer that repeated a taken name. */
+export function takenNameNote(name: string, taken: string): string {
+    return name.trim() === taken.trim()
+        ? `the name "${taken}" is taken. Make a new character with another name, and a look and background of their own.`
+        : `the name "${name}" repeats the taken name "${taken}". Make a new character with another name, and a look and background of their own.`;
+}
+
 /** The fixed opening of the persona request (built-in agent «Персона для персонажа», release 1.29). */
 export const PERSONA_INSTRUCTION_HEAD = [
     "You create the player's character for a role-play with the character card below: a SillyTavern persona, the one the story calls {{user}}.",
@@ -301,7 +381,8 @@ function systemPrompt(language: StoryLanguage): string {
         "- The player's comment wins over your own ideas, but not over hard facts of the card.",
         "- This is the player's character: describe who they are and how they look; never what they do, say, think or feel in a scene.",
         nameRule,
-        '  If the card already names {{user}}, use that name. Never the name of a character of the card, nor of a listed existing persona, nor of an earlier attempt.',
+        '  If the card already names {{user}}, use that name. Never the name of a character of the card, nor a name listed as taken, nor the name of an earlier attempt.',
+        "- Unless the player asks to build on their present persona, the character is a new person made for this card: a name, a look and a background of their own, not those of any other character of the player's.",
         '- title: a short Russian label of 2–5 words, lower case — role or occupation, e.g. "наёмница с севера".',
         '- appearance: one paragraph in Russian, 4–7 sentences: sex and age, build and height, face, hair, eyes, skin, notable marks, how they carry themselves. Clothing only as a general style: the outfits come separately.',
         '- appearance_en: the same look in concise English for an image generator: short comma-separated phrases (sex, age, build, hair, eyes, skin, notable features); no clothing, no names.',
@@ -344,17 +425,19 @@ export function buildPersonaMessages(input: PersonaRequest): LlmMessage[] {
     }
     const parts: string[] = [`Story language: ${LANGUAGE_NAMES[input.language]}.`, section('card', cardLines)];
     const persona = input.currentPersona;
-    if (persona && (persona.name.trim() || persona.description.trim())) {
+    if (persona && buildsOnCurrent(input)) {
         parts.push(
             section('persona_reference', [
-                "The player's present persona, for reference only: the new character is someone else unless the comment says otherwise.",
+                "The player's present persona. The player asked to build the new character on it: keep who they are and how they look, and fit their background, situation and outfits to this card and its world; the comment may change more.",
                 `Name: ${persona.name.trim() || '—'}`,
                 clip(persona.description, CARD_LIMITS.persona),
             ]),
         );
     }
-    const existing = (input.existingPersonas ?? []).map((name) => name.trim()).filter(Boolean);
-    if (existing.length) parts.push(`Existing personas of the player for this card: ${existing.join(', ')}.`);
+    const taken = takenPersonaNames(input);
+    if (taken.length) {
+        parts.push(`Names taken by the player's other characters (never use them): ${taken.join(', ')}.`);
+    }
     if (input.lore.length) {
         parts.push(
             section(
@@ -369,8 +452,9 @@ export function buildPersonaMessages(input: PersonaRequest): LlmMessage[] {
             ? section('player_comment', [comment])
             : 'The player left no comment: decide from the card and the lore.',
     );
-    const avoid = (input.avoid ?? []).map((name) => name.trim()).filter(Boolean);
+    const avoid = attemptNames(input);
     if (avoid.length) parts.push(`Earlier attempts were: ${avoid.join(', ')}. Make a different character.`);
+    else if (input.avoid?.some((name) => name.trim())) parts.push('Make another variant of this character.');
     if (input.fix) parts.push(`Your previous answer was rejected: ${input.fix} Answer again, fixing it.`);
     return [
         { role: 'system', content: systemPrompt(input.language) },

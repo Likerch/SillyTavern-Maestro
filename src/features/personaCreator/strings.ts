@@ -29,6 +29,9 @@ export const PERSONA_CREATOR_STRINGS: I18nParts = {
         'm41.opt.linkHint': 'SillyTavern offers this persona when you open the character',
         'm41.opt.current': 'Make it current in this chat',
         'm41.opt.currentHint': 'Switch the chat to the new persona right away',
+        'm41.opt.useCurrent': 'Build on the current persona ({name})',
+        'm41.opt.useCurrentHint':
+            'The model reads its description and keeps who they are and how they look, fitting the background and outfits to this card. Off: the model knows only its name, so as not to repeat it.',
         'm41.nai.absent': 'The passport and the picture are made by NAI Studio: it is not installed or is off.',
         'm41.nai.old': 'The passport and the picture need a newer NAI Studio (passports for any persona).',
 
@@ -63,6 +66,8 @@ export const PERSONA_CREATOR_STRINGS: I18nParts = {
         'm41.review.lore': 'Lore entries read: {picked} of {total}',
         'm41.review.noLore': 'The card has no lorebook entries',
         'm41.review.noName': 'Give the persona a name',
+        'm41.review.nameTaken':
+            'The model repeated the name «{name}» twice: change the name before creating, or press «Once more».',
 
         'm41.creating.title': 'Creating «{name}»',
         'm41.done.title': 'Persona «{name}» is ready',
@@ -150,6 +155,9 @@ export const PERSONA_CREATOR_STRINGS: I18nParts = {
         'm41.opt.linkHint': 'SillyTavern предложит эту персону, когда откроешь персонажа',
         'm41.opt.current': 'Сделать текущей в этом чате',
         'm41.opt.currentHint': 'Сразу переключить чат на новую персону',
+        'm41.opt.useCurrent': 'Опираться на текущую персону ({name})',
+        'm41.opt.useCurrentHint':
+            'Модель прочтёт её описание: оставит, кто это и как выглядит, а предысторию и наряды подгонит под эту карточку. Без галочки модель знает только её имя — чтобы его не повторить.',
         'm41.nai.absent': 'Паспорт и картинку делает NAI Studio — он не установлен или выключен.',
         'm41.nai.old': 'Для паспорта и картинки нужна свежая NAI Studio (паспорта для любой персоны).',
 
@@ -184,6 +192,8 @@ export const PERSONA_CREATOR_STRINGS: I18nParts = {
         'm41.review.lore': 'Прочитано записей лора: {picked} из {total}',
         'm41.review.noLore': 'У карточки нет записей лорбука',
         'm41.review.noName': 'Дай персоне имя',
+        'm41.review.nameTaken':
+            'Модель дважды повторила имя «{name}» — поменяй имя перед созданием или нажми «Ещё раз».',
 
         'm41.creating.title': 'Создаю «{name}»',
         'm41.done.title': 'Персона «{name}» готова',

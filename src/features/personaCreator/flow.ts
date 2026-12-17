@@ -1,6 +1,7 @@
 // The flow of M41 in one window, stage by stage:
-// - form: the player's comment (optional) and the checkboxes — «Паспорт NAI», «Картинка (бесплатно)», «Связать с этим
-//   персонажем» (on; remembered) and «Сделать текущей в этом чате» (off every time);
+// - form: the player's comment (optional), «Опираться на текущую персону» (off every time; only with a present persona
+//   that has a description) and the checkboxes — «Паспорт NAI», «Картинка (бесплатно)», «Связать с этим персонажем»
+//   (on; remembered) and «Сделать текущей в этом чате» (off every time);
 // - thinking: the model works (a user job: progress in Maestro's task list, «Остановить»); closing the window stops it;
 // - review: the answer as an editable form — name, title, the description ST will keep (its «Гардероб» line follows
 //   the outfits), the outfits (name, wording, NovelAI tags) — with «Создать», «Ещё раз» (a different character, the
@@ -33,6 +34,8 @@ interface Flow {
     card: CardRef;
     stage: FlowStage;
     comment: string;
+    /** «Опираться на текущую персону»: the model reads the present persona and builds on it. */
+    useCurrent: boolean;
     options: CreateOptions;
     /** The last error, shown above the buttons. */
     error: string;
@@ -149,6 +152,7 @@ export class PersonaUi {
             card,
             stage: 'form',
             comment: options.comment?.trim() ?? '',
+            useCurrent: false,
             options: {
                 passport: remembered.passport,
                 picture: remembered.picture,
@@ -251,6 +255,7 @@ export class PersonaUi {
             result = await this.service.generate(flow.card, {
                 comment: flow.comment,
                 avoid: flow.attempts,
+                useCurrent: flow.useCurrent,
                 signal: handle.signal,
                 phase: (label) => {
                     if (token !== flow.token) return;
@@ -285,7 +290,7 @@ export class PersonaUi {
             };
             flow.attempts.push(result.draft.name);
             flow.stage = 'review';
-            flow.error = '';
+            flow.error = result.takenName ? this.t('m41.review.nameTaken', { name: result.takenName }) : '';
         }
         this.render(flow);
         this.busyChanged();
@@ -517,7 +522,7 @@ export class PersonaUi {
     }
 
     private checkbox(
-        name: keyof CreateOptions,
+        name: keyof CreateOptions | 'useCurrent',
         label: string,
         hint: string,
         state: { checked: boolean; disabled: boolean },
@@ -533,6 +538,34 @@ export class PersonaUi {
         return el('label', { class: 'checkbox_label maestro-m41-option', attrs: { for: id }, title: hint }, [
             input,
             el('span', { text: label }),
+        ]);
+    }
+
+    /**
+     * «Опираться на текущую персону (Имя)»: only when the present persona has a description to build on. Off, the model
+     * knows only its name, as a taken one.
+     */
+    private basisView(flow: Flow): HTMLElement | null {
+        let current: { name: string; description: string } | null = null;
+        try {
+            current = this.service.personas.currentPersona();
+        } catch (error) {
+            this.log.debug('present persona was not read', error);
+        }
+        if (!current?.description.trim()) {
+            flow.useCurrent = false;
+            return null;
+        }
+        return el('div', { class: 'maestro-m41-options maestro-m41-basis' }, [
+            this.checkbox(
+                'useCurrent',
+                this.t('m41.opt.useCurrent', { name: current.name.trim() || '—' }),
+                this.t('m41.opt.useCurrentHint'),
+                { checked: flow.useCurrent, disabled: false },
+                (checked) => {
+                    flow.useCurrent = checked;
+                },
+            ),
         ]);
     }
 
@@ -613,6 +646,7 @@ export class PersonaUi {
             el('label', { class: 'maestro-m41-label', text: this.t('m41.dialog.comment') }),
             comment,
             el('div', { class: 'maestro-m41-hint', text: this.t('m41.dialog.commentHelp') }),
+            this.basisView(flow),
             this.optionsView(flow),
             noProfile ? el('div', { class: 'maestro-m41-error', text: this.t('m41.error.noProfile') }) : null,
             this.errorLine(flow),
@@ -774,6 +808,7 @@ export class PersonaUi {
             this.optionsView(flow),
             el('label', { class: 'maestro-m41-label', text: this.t('m41.review.comment') }),
             comment,
+            this.basisView(flow),
             loreLine ? el('div', { class: 'maestro-m41-hint', text: loreLine }) : null,
             this.errorLine(flow),
             el('div', { class: 'maestro-m41-buttons' }, [

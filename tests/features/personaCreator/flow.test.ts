@@ -181,6 +181,38 @@ describe('the persona window', () => {
         const second = env.llm.requests[1]!.messages[1]!.content;
         expect(second).toContain('<player_comment>\nлучше маг\n</player_comment>');
         expect(second).toContain('Earlier attempts were: Мира.');
+        // The model gave «Мира» again twice: the review says so, the player renames it.
+        expect(env.llm.requests).toHaveLength(3);
+        expect(body(env).querySelector('.maestro-m41-error')?.textContent).toBe(
+            'Модель дважды повторила имя «Мира» — поменяй имя перед созданием или нажми «Ещё раз».',
+        );
+    });
+
+    it('«Опираться на текущую персону» is off every time and sends the present persona only when checked', async () => {
+        const env = createEnv();
+        const { ui } = setup(env);
+        ui.open(CARD);
+        const basis = option(env, 'useCurrent');
+        expect(basis.checked).toBe(false);
+        expect(basis.closest('label')?.textContent).toBe('Опираться на текущую персону (Кай)');
+        click(env, 'think');
+        await flush();
+        expect(env.llm.requests[0]!.messages[1]!.content).not.toContain('<persona_reference>');
+
+        // In the review it stays for «Ещё раз».
+        option(env, 'useCurrent').click();
+        click(env, 'again');
+        await flush();
+        expect(env.llm.requests[1]!.messages[1]!.content).toContain('Рыжий бард с лютней.');
+        expect(option(env, 'useCurrent').checked).toBe(true);
+
+        // A new window starts with it off; without a present persona's description there is no checkbox.
+        ui.dispose();
+        const bare = createEnv();
+        bare.power.persona_description = '';
+        const next = setup(bare);
+        next.ui.open(CARD);
+        expect(body(bare).querySelector('input[data-option="useCurrent"]')).toBeNull();
     });
 
     it('shows a failed answer and lets the user try again', async () => {

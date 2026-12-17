@@ -8,12 +8,16 @@ import { readPassport } from '../../adapters/nai';
 import {
     PERSONA_MAX_TOKENS,
     PERSONA_TASK,
+    attemptNames,
     buildPersonaMessages,
     parsePersonaAnswer,
     passportDescription,
     personaAvatarId,
     personaSchema,
     retryNote,
+    takenName,
+    takenNameNote,
+    takenPersonaNames,
     withPersonaOutfits,
 } from '../../domain/persona-create';
 import type { LoreDigest, PersonaDraft, PersonaOutfit, StoryLanguage } from '../../domain/persona-create';
@@ -35,13 +39,23 @@ export interface CreateOptions {
 }
 
 export type GenerateOutcome =
-    | { ok: true; draft: PersonaDraft; language: StoryLanguage; lore: LoreDigest; books: string[] }
+    | {
+          ok: true;
+          draft: PersonaDraft;
+          language: StoryLanguage;
+          lore: LoreDigest;
+          books: string[];
+          /** The taken name (or earlier attempt) the answer still repeats after the retry; the player renames it. */
+          takenName?: string;
+      }
     | { ok: false; error: string; cancelled?: boolean };
 
 export interface GenerateCall {
     comment: string;
     /** Names of earlier attempts («Ещё раз»). */
     avoid?: readonly string[];
+    /** «Опираться на текущую персону»: the model reads the present persona's description and builds on it. */
+    useCurrent?: boolean;
     signal?: AbortSignal;
     /** Progress line (already translated). */
     phase?(label: string): void;
@@ -154,11 +168,18 @@ export class PersonaCreator {
         const collected = await this.collector.collect(card, this.settings().loreChars);
         if (!collected) return { ok: false, error: this.t('m41.error.noCard') };
         if (call.signal?.aborted) return { ok: false, error: this.t('m41.detail.cancelled'), cancelled: true };
+        const useCurrent = call.useCurrent === true;
+        // Names the answer may not repeat: the taken ones (the persona on hand, the card's personas) and earlier attempts.
+        const taken = [
+            ...takenPersonaNames({ ...collected.request, useCurrent }),
+            ...attemptNames({ ...collected.request, useCurrent, avoid: call.avoid ?? [] }),
+        ];
         let fix: string | undefined;
         for (let attempt = 0; attempt < 2; attempt++) {
             call.phase?.(this.t(attempt ? 'm41.phase.retry' : 'm41.phase.thinking'));
             const messages = buildPersonaMessages({
                 ...collected.request,
+                useCurrent,
                 comment: call.comment,
                 avoid: call.avoid ?? [],
                 ...(fix ? { fix } : {}),
@@ -185,12 +206,19 @@ export class PersonaCreator {
             }
             const parsed = parsePersonaAnswer(result.data ?? result.text ?? '');
             if (parsed.ok) {
+                const repeated = takenName(parsed.draft.name, taken);
+                if (repeated && attempt === 0) {
+                    this.log.debug(`persona answer repeated a taken name (${repeated})`);
+                    fix = takenNameNote(parsed.draft.name, repeated);
+                    continue;
+                }
                 return {
                     ok: true,
                     draft: parsed.draft,
                     language: collected.language,
                     lore: collected.lore,
                     books: collected.books,
+                    ...(repeated ? { takenName: repeated } : {}),
                 };
             }
             this.log.debug(`persona answer rejected (${parsed.reason})`);
